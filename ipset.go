@@ -1,6 +1,7 @@
 package ipset
 
 import (
+	"math"
 	"net/netip"
 	"slices"
 
@@ -21,13 +22,30 @@ type IPSet struct {
 // Ranges returns the set as a sorted list of ranges, IPv4 first. No two
 // ranges overlap or touch, so no shorter list exists.
 func (s *IPSet) Ranges() []netipx.IPRange {
-	spans4, spans6 := layout.Spans4(s.v4.Bounds()), layout.Spans6(s.v6.Bounds())
-	out := make([]netipx.IPRange, 0, len(spans4)+len(spans6))
-	for _, sp := range spans4 {
-		out = append(out, netipx.IPRangeFrom(layout.Addr4(sp.From), layout.Addr4(sp.To)))
+	b4, b6 := s.v4.Bounds(), s.v6.Bounds()
+	out := make([]netipx.IPRange, 0, (len(b4)+1)/2+(len(b6)+1)/2)
+
+	for i := 0; i+1 < len(b4); i += 2 {
+		out = append(out, netipx.IPRangeFrom(layout.Addr4(b4[i]), layout.Addr4(b4[i+1]-1)))
 	}
-	for _, sp := range spans6 {
-		out = append(out, netipx.IPRangeFrom(layout.Addr6(sp.From), layout.Addr6(sp.To)))
+	// A boundary with no end boundary starts a range that ends at the
+	// highest address.
+	if len(b4)&1 == 1 {
+		out = append(out, netipx.IPRangeFrom(layout.Addr4(b4[len(b4)-1]), layout.Addr4(math.MaxUint32)))
+	}
+
+	for pairs := b6[:len(b6)&^1]; len(pairs) > 0; {
+		n := min(len(pairs), layout.SpanChunk)
+		var addrs [layout.SpanChunk]netip.Addr
+		layout.SpanAddrs6(&addrs, pairs[:n])
+		for i := 0; i < n; i += 2 {
+			out = append(out, netipx.IPRangeFrom(addrs[i], addrs[i+1]))
+		}
+		pairs = pairs[n:]
+	}
+	if len(b6)&1 == 1 {
+		highest := layout.U128{Hi: math.MaxUint64, Lo: math.MaxUint64}
+		out = append(out, netipx.IPRangeFrom(layout.Addr6(b6[len(b6)-1]), layout.Addr6(highest)))
 	}
 	return out
 }

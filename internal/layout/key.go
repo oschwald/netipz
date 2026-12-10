@@ -59,6 +59,36 @@ func Addr6(k U128) netip.Addr {
 	return netip.AddrFrom16(b)
 }
 
+// SpanChunk is the most boundaries that SpanAddrs6 converts in one call.
+const SpanChunk = 64
+
+// SpanAddrs6 writes the first and the last address of each range in b to
+// dst. b is a part of a boundary array with an even length of at most
+// SpanChunk, so each range has both of its boundaries.
+//
+// SpanAddrs6 writes the bytes of all keys first and makes the addresses
+// from them after that. Addr6 does both steps for one key at a time. The
+// CPU then reads 16 bytes that it wrote as two 8-byte stores a moment
+// before, and it cannot forward that read from its store buffer. In the
+// benchmark a read-out of a set with Addr6 took twice as long.
+func SpanAddrs6(dst *[SpanChunk]netip.Addr, b []U128) {
+	var buf [SpanChunk][16]byte
+	for i := 0; i+1 < len(b); i += 2 {
+		from, last := b[i], b[i+1]
+		if last.Lo == 0 {
+			last.Hi--
+		}
+		last.Lo--
+		binary.BigEndian.PutUint64(buf[i][:8], from.Hi)
+		binary.BigEndian.PutUint64(buf[i][8:], from.Lo)
+		binary.BigEndian.PutUint64(buf[i+1][:8], last.Hi)
+		binary.BigEndian.PutUint64(buf[i+1][8:], last.Lo)
+	}
+	for i := range len(b) {
+		dst[i] = netip.AddrFrom16(buf[i])
+	}
+}
+
 // keyOps holds the arithmetic that the generic code needs for a key type.
 type keyOps[K any] struct {
 	compare func(a, b K) int

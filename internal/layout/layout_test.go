@@ -621,3 +621,27 @@ func TestRank6BothSearches(t *testing.T) {
 		}
 	}
 }
+
+func TestSpanAddrs6(t *testing.T) {
+	rng := rand.New(rand.NewPCG(9, 10))
+	for _, n := range []int{0, 2, 4, SpanChunk - 2, SpanChunk} {
+		b := make([]U128, n)
+		for i := range b {
+			b[i] = U128{rng.Uint64N(4), rng.Uint64()}
+		}
+		slices.SortFunc(b, U128.Compare)
+		if n >= 4 {
+			// The last key before an end boundary with a zero low half
+			// has a lower high half.
+			b[1] = U128{b[1].Hi + 1, 0}
+			slices.SortFunc(b, U128.Compare)
+		}
+		var got [SpanChunk]netip.Addr
+		SpanAddrs6(&got, b)
+		for i, sp := range Spans6(b) {
+			if got[2*i] != Addr6(sp.From) || got[2*i+1] != Addr6(sp.To) {
+				t.Fatalf("n=%d, span %d: got %v-%v, want %v-%v", n, i, got[2*i], got[2*i+1], Addr6(sp.From), Addr6(sp.To))
+			}
+		}
+	}
+}

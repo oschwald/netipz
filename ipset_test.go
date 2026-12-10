@@ -557,3 +557,28 @@ func TestSetOpsOfMixedSizesMatchNetipx(t *testing.T) {
 		}
 	}
 }
+
+// Ranges converts IPv6 boundaries in chunks. This set has more ranges than
+// one chunk, a range that ends where the low 64 bits wrap, and a range that
+// ends at the highest address.
+func TestRangesOfLargeIPv6Set(t *testing.T) {
+	var ours IPSetBuilder
+	var ref netipx.IPSetBuilder
+	add := func(r netipx.IPRange) {
+		ours.AddRange(r)
+		ref.AddRange(r)
+	}
+	for i := range 1000 {
+		ip := netip.AddrFrom16([16]byte{0: 0xfd, 13: byte(i >> 8), 14: byte(i)})
+		add(netipx.IPRangeFrom(ip, ip.Next().Next()))
+	}
+	add(rng("fe00::-fe00::ffff:ffff:ffff:ffff"))
+	add(rng("ffff::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"))
+	add(rng("10.0.0.0-10.0.0.9"))
+	add(rng("255.0.0.0-255.255.255.255"))
+	got, want := build(t, &ours), ref.IPSet
+	w, _ := want()
+	if !slices.Equal(got.Ranges(), w.Ranges()) {
+		t.Errorf("got %d ranges that differ from the %d of netipx", len(got.Ranges()), len(w.Ranges()))
+	}
+}
