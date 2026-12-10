@@ -44,31 +44,6 @@ func Key6NoZone(ip netip.Addr) (k U128, ok bool) {
 	return k, n == 16
 }
 
-// key6 returns the first 16 bytes of the binary form of ip as an integer,
-// and the length of the binary form. The length is 16 for an IPv6 address
-// with no zone. The key is zero if the length is below 16.
-//
-// key6 does not use Addr.As16. As16 returns a 16-byte array, and the copy
-// of that array reads 16 bytes that were written as two 8-byte stores. The
-// CPU cannot forward such a read from its store buffer. In the benchmark
-// that stall cost about 4 ns for each conversion, and it stopped the CPU
-// from running lookups at the same time.
-func key6(ip netip.Addr) (k U128, n int) {
-	var buf [16]byte
-	b, err := ip.AppendBinary(buf[:0])
-	if err != nil {
-		// AppendBinary has no error path in Go 1.26.
-		panic(err)
-	}
-	if len(b) < 16 {
-		return U128{}, len(b)
-	}
-	return U128{
-		Hi: binary.BigEndian.Uint64(b),
-		Lo: binary.BigEndian.Uint64(b[8:]),
-	}, len(b)
-}
-
 // Addr4 returns the IPv4 address for k.
 func Addr4(k uint32) netip.Addr {
 	var b [4]byte
@@ -118,4 +93,29 @@ var ops6 = keyOps[U128]{
 		return p
 	},
 	highest: U128{Hi: math.MaxUint64, Lo: math.MaxUint64},
+}
+
+// key6 returns the first 16 bytes of the binary form of ip as an integer,
+// and the length of the binary form. The length is 16 for an IPv6 address
+// with no zone. The key is zero if the length is below 16.
+//
+// key6 does not use Addr.As16. As16 returns a 16-byte array, and the copy
+// of that array reads 16 bytes that were written as two 8-byte stores. The
+// CPU cannot forward such a read from its store buffer. In the benchmark
+// that stall cost about 4 ns for each conversion, and it stopped the CPU
+// from running lookups at the same time.
+func key6(ip netip.Addr) (k U128, n int) {
+	var buf [16]byte
+	b, err := ip.AppendBinary(buf[:0])
+	if err != nil {
+		// AppendBinary has no error path in Go 1.26.
+		panic(err)
+	}
+	if len(b) < 16 {
+		return U128{}, len(b)
+	}
+	return U128{
+		Hi: binary.BigEndian.Uint64(b),
+		Lo: binary.BigEndian.Uint64(b[8:]),
+	}, len(b)
 }

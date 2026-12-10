@@ -214,24 +214,6 @@ func buildMMDB(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
 	}, true
 }
 
-// prefixesOf returns the prefixes that cover ranges. ok is false if the
-// count is above maxPrefixes.
-func prefixesOf(ranges []netipx.IPRange) (prefixes []netip.Prefix, ok bool) {
-	prefixes = make([]netip.Prefix, 0, len(ranges))
-	for _, r := range ranges {
-		// AppendPrefixes returns nil for a range that is not valid, and
-		// that would drop the prefixes so far.
-		if !r.IsValid() {
-			continue
-		}
-		prefixes = r.AppendPrefixes(prefixes)
-		if len(prefixes) > maxPrefixes {
-			return nil, false
-		}
-	}
-	return prefixes, true
-}
-
 // boundsOf returns the boundary arrays for ranges, one per address family.
 func boundsOf(ranges []netipx.IPRange) ([]uint32, []layout.U128) {
 	var spans4 []layout.Span[uint32]
@@ -248,4 +230,22 @@ func boundsOf(ranges []netipx.IPRange) ([]uint32, []layout.U128) {
 		}
 	}
 	return layout.FromSpans4(spans4), layout.FromSpans6(spans6)
+}
+
+// prefixesOf returns the prefixes that cover ranges. ok is false if the
+// count is above maxPrefixes.
+func prefixesOf(ranges []netipx.IPRange) (prefixes []netip.Prefix, ok bool) {
+	prefixes = make([]netip.Prefix, 0, len(ranges))
+	for _, r := range ranges {
+		// AppendPrefixes returns nil for a range that is not valid, and
+		// that would drop the prefixes so far.
+		if !r.IsValid() {
+			continue
+		}
+		prefixes = r.AppendPrefixes(prefixes)
+		if len(prefixes) > maxPrefixes {
+			return nil, false
+		}
+	}
+	return prefixes, true
 }

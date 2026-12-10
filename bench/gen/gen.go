@@ -256,6 +256,13 @@ func addrIn(rng *rand.Rand, r netipx.IPRange) netip.Addr {
 	return layout.Addr6(add6(from, rng.Uint64N(span)))
 }
 
+func randomAddr(rng *rand.Rand, fam Family) netip.Addr {
+	if fam == V4 || fam == Mixed && rng.IntN(2) == 0 {
+		return layout.Addr4(rng.Uint32())
+	}
+	return layout.Addr6(layout.U128{Hi: globalUnicastHi(rng), Lo: rng.Uint64()})
+}
+
 // addrAfter returns an address 1 to 4 addresses past the end of r. It
 // returns the zero Addr if that address does not exist.
 func addrAfter(rng *rand.Rand, r netipx.IPRange) netip.Addr {
@@ -273,13 +280,6 @@ func addrAfter(rng *rand.Rand, r netipx.IPRange) netip.Addr {
 		return netip.Addr{}
 	}
 	return layout.Addr6(after)
-}
-
-func randomAddr(rng *rand.Rand, fam Family) netip.Addr {
-	if fam == V4 || fam == Mixed && rng.IntN(2) == 0 {
-		return layout.Addr4(rng.Uint32())
-	}
-	return layout.Addr6(layout.U128{Hi: globalUnicastHi(rng), Lo: rng.Uint64()})
 }
 
 // clusterBlocks4 returns the 4 blocks that hold 90% of the Clustered IPv4

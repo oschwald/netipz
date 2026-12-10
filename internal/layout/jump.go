@@ -148,6 +148,12 @@ func (j *Jump4) Contains(x uint32) bool {
 	}
 }
 
+// index returns the table index for k: the bits of k that follow the
+// common prefix.
+func (j *Jump4) index(k uint32) uint32 {
+	return k << j.prefixBits >> j.indexShift
+}
+
 // child returns the table for bucket h, or nil if the bucket has none.
 func (j *Jump4) child(h uint) *Jump4 {
 	if j.children == nil {
@@ -158,12 +164,6 @@ func (j *Jump4) child(h uint) *Jump4 {
 		return nil
 	}
 	return &j.children[int(j.childRank[h>>6])+bits.OnesCount64(word&(bit-1))]
-}
-
-// index returns the table index for k: the bits of k that follow the
-// common prefix.
-func (j *Jump4) index(k uint32) uint32 {
-	return k << j.prefixBits >> j.indexShift
 }
 
 // Jump6 is Jump4 for IPv6 keys.
@@ -267,6 +267,14 @@ func (j *Jump6) Contains(x U128) bool {
 	}
 }
 
+func (j *Jump6) index(k U128) uint64 {
+	p := j.prefixBits
+	if p < 64 {
+		return (k.Hi<<p | k.Lo>>(64-p)) >> j.indexShift
+	}
+	return k.Lo << (p - 64) >> j.indexShift
+}
+
 // child returns the table for bucket h, or nil if the bucket has none.
 func (j *Jump6) child(h uint) *Jump6 {
 	if j.children == nil {
@@ -277,14 +285,6 @@ func (j *Jump6) child(h uint) *Jump6 {
 		return nil
 	}
 	return &j.children[int(j.childRank[h>>6])+bits.OnesCount64(word&(bit-1))]
-}
-
-func (j *Jump6) index(k U128) uint64 {
-	p := j.prefixBits
-	if p < 64 {
-		return (k.Hi<<p | k.Lo>>(64-p)) >> j.indexShift
-	}
-	return k.Lo << (p - 64) >> j.indexShift
 }
 
 // tableBitsFor returns the count of index bits for a table over n
