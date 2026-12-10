@@ -1,12 +1,14 @@
 # Benchmark results
 
-Status: preliminary. Each number is from one benchmark pass
-(`-benchtime 300ms -count 1`), so differences under about 15% mean nothing.
-The final report needs `-count 10` and `benchstat`.
+Status: preliminary. Each number is from one benchmark pass. Repeat passes
+of the same cell agreed within about 1% when the benchmark was pinned, but
+the final report still needs `-count 10` and `benchstat`.
 
 ## Environment
 
-- CPU: Intel Core Ultra 7 265K, `GOMAXPROCS=4`
+- CPU: Intel Core Ultra 7 265K. The jump, before, and bart columns ran
+  pinned to performance cores (`taskset -c 2-5`), `GOMAXPROCS=4`,
+  `-benchtime 1s`.
 - Go 1.27.5, linux/amd64
 - `bart` v0.30.0, `netipds` v0.1.11, `mmdbwriter` v1.2.0,
   `maxminddb-golang` v2.9.1, netipx at `3075585bcbeb`
@@ -15,81 +17,113 @@ The final report needs `-count 10` and `benchstat`.
 ## What was measured
 
 `Contains` over a batch of 65,536 addresses, half of them in the set, in
-random order. The table shows ns per lookup for 2 of the 4 input shapes:
+random order. The tables show ns per lookup.
 
+| Column | What it is |
+| --- | --- |
+| netipx | `netipx.IPSet`. From an earlier pass that was not pinned, with `-benchtime 300ms` |
+| before | The jump table at commit `a0e2fd4`, before the tuning below |
+| jump | The jump table now |
+| bart | `bart.Lite`, each range inserted as its prefixes |
+
+Input shapes:
+
+- Singles: single addresses at random, as in a blocklist.
 - BGP: aligned prefixes with lengths like a routing table.
 - Unaligned: ranges with no prefix alignment, as in a GeoIP CSV.
-
-| Implementation | What it is |
-| --- | --- |
-| netipx | `netipx.IPSet` |
-| array | Candidate A: sorted boundary array, binary search |
-| jump | Candidate B: the array plus a jump table on the top bits |
-| bart | `bart.Lite`, each range inserted as its prefixes |
-| netipds | `netipds.PrefixSet`, each range inserted as its prefixes |
-| mmdb | `mmdbwriter` tree read by `maxminddb-golang` from memory |
-
-The netipx, netipds, and mmdb columns are from the first pass. The array
-column is from the first pass for IPv6, and from a later pass with the
-branch-free search for IPv4. The jump and bart columns are from the latest
-passes.
+- Clustered: 90% of the ranges in 4 small blocks.
 
 ## Contains, ns per lookup
 
-| Input | netipx | array | jump | bart | netipds | mmdb |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| IPv4 BGP, 1,000 | 58 | 15 | 13 | 10 | 46 | 63 |
-| IPv4 BGP, 100,000 | 116 | 35 | 14 | 27 | 105 | 86 |
-| IPv4 BGP, 1M | 237 | 63 | 22 | 31 | 280 | 143 |
-| IPv4 Unaligned, 1,000 | 63 | 15 | 13 | 22 | 63 | 76 |
-| IPv4 Unaligned, 100,000 | 114 | 35 | 15 | 58 | 208 | 128 |
-| IPv4 Unaligned, 1M | 256 | 64 | 23 | 119 | 480 | 296 |
-| IPv6 BGP, 1,000 | 57 | 49 | 22 | 12 | 52 | 108 |
-| IPv6 BGP, 100,000 | 117 | 88 | 33 | 29 | 125 | 163 |
-| IPv6 BGP, 1M | 239 | 188 | 95 | 76 | 333 | 334 |
-| IPv6 Unaligned, 1,000 | 59 | 51 | 22 | 69 | 71 | 275 |
-| IPv6 Unaligned, 100,000 | 119 | 92 | 33 | 361 | 274 | 438 |
-| IPv6 Unaligned, 1M | 248 | 186 | 80 | 597 | 569 | 747 |
-
-The Clustered shape puts 90% of the ranges in 4 small blocks. It is the
-worst case for the jump table:
-
-| Input | netipx | array | jump | bart |
+| Input | netipx | before | jump | bart |
 | --- | ---: | ---: | ---: | ---: |
-| IPv4 Clustered, 100,000 | 112 | 34 | 29 | 25 |
-| IPv4 Clustered, 1M | 225 | 62 | 40 | 43 |
-| IPv6 Clustered, 100,000 | 113 | 90 | 68 | 260 |
-| IPv6 Clustered, 1M | 238 | 184 | 160 | 526 |
+| IPv4 Singles, 1,000 | 61 | 8.3 | 5.8 | 9.4 |
+| IPv4 Singles, 100,000 | 114 | 10.1 | 7.2 | 31.1 |
+| IPv4 Singles, 1M | 250 | 17.2 | 14.5 | 74.8 |
+| IPv4 BGP, 1,000 | 58 | 8.6 | 5.4 | 9.6 |
+| IPv4 BGP, 100,000 | 116 | 9.9 | 7.2 | 26.3 |
+| IPv4 BGP, 1M | 237 | 16.0 | 13.4 | 28.1 |
+| IPv4 Unaligned, 1,000 | 63 | 8.4 | 5.6 | 21.6 |
+| IPv4 Unaligned, 100,000 | 114 | 10.1 | 7.3 | 50.0 |
+| IPv4 Unaligned, 1M | 256 | 17.4 | 14.6 | 102.4 |
+| IPv4 Clustered, 1,000 | 59 | 11.6 | 10.3 | 16.4 |
+| IPv4 Clustered, 100,000 | 112 | 22.5 | 12.7 | 23.7 |
+| IPv4 Clustered, 1M | 225 | 35.1 | 23.4 | 42.7 |
+| IPv6 Singles, 1,000 | 60 | 21.6 | 10.1 | 11.5 |
+| IPv6 Singles, 100,000 | 113 | 32.1 | 14.7 | 27.9 |
+| IPv6 Singles, 1M | 263 | 80.2 | 29.4 | 67.0 |
+| IPv6 BGP, 1,000 | 57 | 21.8 | 9.7 | 11.5 |
+| IPv6 BGP, 100,000 | 117 | 32.3 | 14.3 | 27.7 |
+| IPv6 BGP, 1M | 239 | 77.5 | 30.9 | 64.2 |
+| IPv6 Unaligned, 1,000 | 59 | 21.4 | 9.7 | 68.4 |
+| IPv6 Unaligned, 100,000 | 119 | 32.2 | 14.7 | 330.9 |
+| IPv6 Unaligned, 1M | 248 | 78.4 | 30.2 | 528.7 |
+| IPv6 Clustered, 1,000 | 61 | 34.3 | 19.1 | 64.8 |
+| IPv6 Clustered, 100,000 | 113 | 67.3 | 26.2 | 254.2 |
+| IPv6 Clustered, 1M | 238 | 156.8 | 47.5 | 479.6 |
 
-## Memory and build, from the smoke pass
+Geometric mean of before divided by jump: 1.80 on these 24 cells. On the
+48 cells with skewed or sorted queries it is 1.92, and on the 48 cells with
+all hits or all misses it is 1.87. No cell of the 120 got slower. The
+smallest gain is 1.05 (IPv4 Unaligned, 1M, all hits).
 
-One iteration per cell, IPv6 Clustered input. These are rough.
+`netipds` and the in-memory MMDB are not in the table. In the first pass
+both were slower than netipx on most inputs, and slower than the plain
+boundary array on all of them.
 
-| Implementation | Bytes per range | Build, ns per range at 1M |
-| --- | ---: | ---: |
-| netipx | 48 | 299 |
-| array | 32 | 152 |
-| bart | 710 to 820 | 983 |
-| netipds | 217 | 1254 |
-| mmdb | 540 to 1050 | 6578 |
+## Memory and build
 
-The jump table adds about 1 byte per range to the array.
+Five iterations per cell.
 
-## What stands out
+| Input | Implementation | Bytes per range | Build, ns per range |
+| --- | --- | ---: | ---: |
+| IPv4 BGP, 1M | netipx | 48.0 | 318 |
+| IPv4 BGP, 1M | jump | 13.3 | 119 |
+| IPv6 BGP, 1M | netipx | 48.0 | 307 |
+| IPv6 BGP, 1M | jump | 36.2 | 149 |
+| IPv4 Clustered, 1M | jump | 18.8 | 120 |
+| IPv6 Clustered, 1M | jump | 40.6 | 154 |
+| IPv6 Clustered, 1,000 | jump | 46.2 | 76 |
 
-- The jump table is 5 to 11 times faster than netipx on IPv4 and 2.5 to 3.5
-  times faster on IPv6, except IPv6 Clustered, where it is 1.5 times faster.
-- Against `bart`, the jump table wins on IPv4 at 100,000 ranges and more, and
-  on every unaligned input. `bart` wins on sets of 1,000 ranges, and by about
-  25% on aligned IPv6 at 1M ranges.
-- `bart` is 3 to 11 times slower than the jump table on unaligned IPv6. A
-  range that is not a prefix becomes many prefixes.
-- `netipds` and the in-memory MMDB are slower than the plain array on every
-  input.
-- The jump table does little for IPv6 Clustered. All of a cluster lands in a
-  few buckets. A layout that does not depend on the key distribution
-  (Eytzinger or static B-tree) is the next thing to try for IPv6.
-- Branches matter more than the layout at small sizes. A branch-free search
-  took the IPv4 array from 36 ns to 14 ns at 1,000 ranges. The same change
-  made IPv6 slower at 100,000 ranges and more, so IPv6 keeps the branching
-  search outside small buckets.
+From the first smoke pass, for scale: `bart` used 710 to 820 bytes per
+range, `netipds` 217, and the MMDB 540 to 1050.
+
+## What made the difference
+
+In order of effect:
+
+1. **The IPv6 key conversion.** `netip.Addr.As16` returns a 16-byte array,
+   and the copy of that array reads 16 bytes that were written as two
+   8-byte stores. The CPU cannot forward that read from its store buffer.
+   The stall cost about 4 ns for each conversion and stopped the CPU from
+   running lookups at the same time. `Addr.AppendBinary` into a stack buffer
+   has no stall. This change alone halved every IPv6 number.
+2. **A short window in place of a search.** A lookup reads one table entry,
+   then counts the boundaries at or below the key in the 4 array entries
+   that start at the bucket. The table has one bucket for each 2 boundaries.
+   A CPU runs many lookups at the same time only if few instructions wait on
+   each cache miss. A 16-entry window with a table of a quarter of the size
+   was 2 to 3 times slower at every set size, and so was a binary search
+   over a window.
+3. **A jump table inside a full bucket.** A bucket with more than 32
+   boundaries gets a table of its own on the next bits of the key. This
+   took IPv6 Clustered at 1M from 157 ns to 48 ns.
+4. **A branch-free binary search** for IPv4, where a search is still
+   needed. A search that branches on each comparison spends most of its
+   time on mispredictions when the queries are random.
+
+Things that did not help:
+
+- A table of more than one bucket for each boundary. The table then falls
+  out of the L2 cache.
+- A branch-free binary search for IPv6 arrays of 100,000 ranges and more.
+- Four counters in place of one in the loop over a 16-entry window.
+
+## Open
+
+- These numbers measure batch throughput. A single cold lookup pays the
+  full latency of two cache misses, and no layout here was tuned for that.
+- IPv4 at 1M ranges gained the least, 1.2 times. The table (4 MB) and the
+  array (8 MB) are both out of the L2 cache at that size.
+- The public `IPSet` type does not exist yet. The benchmark calls the
+  internal layout through a small adapter.

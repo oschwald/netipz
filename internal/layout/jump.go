@@ -2,62 +2,179 @@ package layout
 
 import "math/bits"
 
-// jumpBucketBits sets the size of the jump table. The table has one bucket
-// for each 2^jumpBucketBits boundaries, up to 2^16 buckets.
-const jumpBucketBits = 3
-
-// Jump4 is a boundary array with a jump table on the top bits of the key.
-// A lookup reads one table entry, then searches only the boundaries that
-// share those top bits.
+// A jump table splits a boundary array into buckets by the top bits of the
+// key. A lookup reads one table entry, then counts the boundaries at or
+// below the key in a short window that starts at the bucket.
 //
-// The table grows with the array. A small array gets a table with one
-// bucket, and the lookup is then a search of the whole array.
+// The window can be longer than the bucket. That is correct, because every
+// boundary after the bucket is above the key and adds nothing to the count.
+//
+// The window is short on purpose. A CPU runs many lookups at the same time
+// if each lookup is a few instructions that wait on one or two cache
+// misses. In the benchmark, a window of 4 with a table of one bucket for
+// each 1 to 2 boundaries was 2 to 3 times faster than a window of 16 with
+// a table of a quarter of that size, at every set size.
+//
+// The table index comes from the bits that follow the common prefix of all
+// boundaries. Almost all global IPv6 addresses share their top 3 bits, so
+// the top bits alone would put every boundary in a few buckets.
+//
+// A bucket with more than maxBucket boundaries gets a jump table of its
+// own. Real sets often hold many ranges in a few small networks, and one
+// table cannot spread both the networks and the ranges inside them.
+
+const (
+	// bucketBits sets the size of a jump table. The bucket count is a
+	// power of two, so the table has one bucket for each 2^(bucketBits-1)
+	// to 2^bucketBits boundaries.
+	bucketBits = 1
+	// maxTableBits caps one jump table at 2^maxTableBits buckets.
+	maxTableBits = 24
+	// window is the count of boundaries in a window.
+	window = 4
+	// maxBucket is the most boundaries in a bucket with no jump table of
+	// its own. A lookup searches a bucket that is longer than the window
+	// with a binary search.
+	maxBucket = 32
+)
+
+// Jump4 is a boundary array with a jump table.
 type Jump4 struct {
-	b []uint32
-	// offsets[h] is the count of boundaries whose top bits are below h.
+	b       []uint32
 	offsets []uint32
-	shift   uint8
+	// children holds the tables of the buckets that have one, in bucket
+	// order. Bit h of childBits is set if bucket h has a table.
+	// childRank[w] is the count of set bits in the words before word w, so
+	// the table for bucket h is at childRank[h/64] plus the count of set
+	// bits below bit h in its word.
+	children  []Jump4
+	childBits []uint64
+	childRank []uint32
+	// first and last are copies of the lowest and highest boundary.
+	first, last uint32
+	// prefixBits is the count of top bits that all boundaries share.
+	prefixBits uint8
+	// indexShift moves the index bits to the bottom of the key.
+	indexShift uint8
 }
 
 // NewJump4 returns a Jump4 for the boundary array b. It keeps b and does
 // not copy it, so b must not change.
 func NewJump4(b []uint32) *Jump4 {
-	tableBits := min(max(bits.Len(uint(len(b)))-jumpBucketBits, 0), 16)
-	j := &Jump4{
-		b:       b,
-		offsets: make([]uint32, 1<<tableBits+1),
-		shift:   uint8(32 - tableBits),
+	j := new(Jump4)
+	j.init(b)
+	return j
+}
+
+func (j *Jump4) init(b []uint32) {
+	j.b, j.indexShift = b, 32
+	if len(b) == 0 {
+		j.offsets = []uint32{0, 0}
+		return
 	}
+	j.first, j.last = b[0], b[len(b)-1]
+	prefixBits := bits.LeadingZeros32(j.first ^ j.last)
+	tableBits := tableBitsFor(len(b), 32-prefixBits)
+	j.prefixBits = uint8(prefixBits)
+	j.indexShift = uint8(32 - tableBits)
+
+	j.offsets = make([]uint32, 1<<tableBits+1)
 	for _, k := range b {
-		j.offsets[k>>j.shift+1]++
+		j.offsets[j.index(k)+1]++
 	}
 	for h := 1; h < len(j.offsets); h++ {
 		j.offsets[h] += j.offsets[h-1]
 	}
-	return j
+
+	// With a table of one bucket, a child would get the same boundaries as
+	// this table and the recursion would not end.
+	if tableBits == 0 {
+		return
+	}
+	buckets := len(j.offsets) - 1
+	children := 0
+	for h := range buckets {
+		if j.offsets[h+1]-j.offsets[h] > maxBucket {
+			children++
+		}
+	}
+	if children == 0 {
+		return
+	}
+	j.children = make([]Jump4, 0, children)
+	j.childBits = make([]uint64, (buckets+63)/64)
+	j.childRank = make([]uint32, len(j.childBits))
+	for h := range buckets {
+		if h&63 == 0 {
+			j.childRank[h>>6] = uint32(len(j.children))
+		}
+		lo, hi := j.offsets[h], j.offsets[h+1]
+		if hi-lo <= maxBucket {
+			continue
+		}
+		j.childBits[h>>6] |= 1 << (h & 63)
+		j.children = j.children[:len(j.children)+1]
+		j.children[len(j.children)-1].init(b[lo:hi])
+	}
 }
 
 // Contains reports whether x is in the set.
 func (j *Jump4) Contains(x uint32) bool {
-	h := x >> j.shift
-	lo, hi := j.offsets[h], j.offsets[h+1]
-	return (int(lo)+Rank4(j.b[lo:hi], x))&1 == 1
+	rank := 0
+	for {
+		// A key outside the span of the boundaries does not share their
+		// common prefix, so the table has no bucket for it.
+		if len(j.b) == 0 || x < j.first {
+			return rank&1 == 1
+		}
+		if x >= j.last {
+			return (rank+len(j.b))&1 == 1
+		}
+		h := j.index(x)
+		lo, hi := int(j.offsets[h]), int(j.offsets[h+1])
+		rank += lo
+		if hi-lo <= window && lo+window <= len(j.b) {
+			above := 0
+			for _, k := range (*[window]uint32)(j.b[lo:]) {
+				above += int((uint64(x) - uint64(k)) >> 63)
+			}
+			return (rank+window-above)&1 == 1
+		}
+		child := j.child(uint(h))
+		if child == nil {
+			return (rank+Rank4(j.b[lo:hi], x))&1 == 1
+		}
+		j = child
+	}
 }
 
-// smallBucket is the most boundaries that Jump6 searches with the
-// branch-free search. A bucket of this size fits in a few cache lines,
-// where the branch-free search is the faster one.
-const smallBucket = 64
+// child returns the table for bucket h, or nil if the bucket has none.
+func (j *Jump4) child(h uint) *Jump4 {
+	if j.children == nil {
+		return nil
+	}
+	word, bit := j.childBits[h>>6], uint64(1)<<(h&63)
+	if word&bit == 0 {
+		return nil
+	}
+	return &j.children[int(j.childRank[h>>6])+bits.OnesCount64(word&(bit-1))]
+}
 
-// Jump6 is Jump4 for IPv6 keys. The table index comes from the bits of the
-// top half of the key that follow the common prefix of all boundaries.
-// Almost all global IPv6 addresses share their top 3 bits, so the top bits
-// alone would put every boundary in a few buckets.
+// index returns the table index for k: the bits of k that follow the
+// common prefix.
+func (j *Jump4) index(k uint32) uint32 {
+	return k << j.prefixBits >> j.indexShift
+}
+
+// Jump6 is Jump4 for IPv6 keys.
 type Jump6 struct {
-	b       []U128
-	offsets []uint32
-	// prefixBits is the count of top bits that all boundaries share.
-	prefixBits uint8
+	b           []U128
+	offsets     []uint32
+	children    []Jump6
+	childBits   []uint64
+	childRank   []uint32
+	first, last U128
+	prefixBits  uint8
 	// indexShift moves the index bits to the bottom of a uint64.
 	indexShift uint8
 }
@@ -65,62 +182,123 @@ type Jump6 struct {
 // NewJump6 returns a Jump6 for the boundary array b. It keeps b and does
 // not copy it, so b must not change.
 func NewJump6(b []U128) *Jump6 {
-	tableBits, prefixBits := 0, 0
-	if len(b) > 0 {
-		prefixBits = bits.LeadingZeros64(b[0].Hi ^ b[len(b)-1].Hi)
-		tableBits = min(max(bits.Len(uint(len(b)))-jumpBucketBits, 0), 16, 64-prefixBits)
+	j := new(Jump6)
+	j.init(b)
+	return j
+}
+
+func (j *Jump6) init(b []U128) {
+	j.b, j.indexShift = b, 64
+	if len(b) == 0 {
+		j.offsets = []uint32{0, 0}
+		return
 	}
-	j := &Jump6{
-		b:          b,
-		offsets:    make([]uint32, 1<<tableBits+1),
-		prefixBits: uint8(prefixBits),
-		indexShift: uint8(64 - tableBits),
-	}
+	j.first, j.last = b[0], b[len(b)-1]
+	prefixBits := commonPrefix6(j.first, j.last)
+	tableBits := tableBitsFor(len(b), 128-prefixBits)
+	j.prefixBits = uint8(prefixBits)
+	j.indexShift = uint8(64 - tableBits)
+
+	j.offsets = make([]uint32, 1<<tableBits+1)
 	for _, k := range b {
 		j.offsets[j.index(k)+1]++
 	}
 	for h := 1; h < len(j.offsets); h++ {
 		j.offsets[h] += j.offsets[h-1]
 	}
-	return j
+
+	// With a table of one bucket, a child would get the same boundaries as
+	// this table and the recursion would not end.
+	if tableBits == 0 {
+		return
+	}
+	buckets := len(j.offsets) - 1
+	children := 0
+	for h := range buckets {
+		if j.offsets[h+1]-j.offsets[h] > maxBucket {
+			children++
+		}
+	}
+	if children == 0 {
+		return
+	}
+	j.children = make([]Jump6, 0, children)
+	j.childBits = make([]uint64, (buckets+63)/64)
+	j.childRank = make([]uint32, len(j.childBits))
+	for h := range buckets {
+		if h&63 == 0 {
+			j.childRank[h>>6] = uint32(len(j.children))
+		}
+		lo, hi := j.offsets[h], j.offsets[h+1]
+		if hi-lo <= maxBucket {
+			continue
+		}
+		j.childBits[h>>6] |= 1 << (h & 63)
+		j.children = j.children[:len(j.children)+1]
+		j.children[len(j.children)-1].init(b[lo:hi])
+	}
 }
 
 // Contains reports whether x is in the set.
 func (j *Jump6) Contains(x U128) bool {
-	if len(j.b) == 0 {
-		return false
+	rank := 0
+	for {
+		if len(j.b) == 0 || above6(j.first, x) == 1 {
+			return rank&1 == 1
+		}
+		if above6(j.last, x) == 0 {
+			return (rank+len(j.b))&1 == 1
+		}
+		h := j.index(x)
+		lo, hi := int(j.offsets[h]), int(j.offsets[h+1])
+		rank += lo
+		if hi-lo <= window && lo+window <= len(j.b) {
+			above := 0
+			for _, k := range (*[window]U128)(j.b[lo:]) {
+				above += above6(k, x)
+			}
+			return (rank+window-above)&1 == 1
+		}
+		child := j.child(uint(h))
+		if child == nil {
+			return (rank+Rank6(j.b[lo:hi], x))&1 == 1
+		}
+		j = child
 	}
-	// A key that does not share the common prefix is below or above every
-	// boundary.
-	prefixShift := 64 - j.prefixBits
-	if xp, bp := x.Hi>>prefixShift, j.b[0].Hi>>prefixShift; xp != bp {
-		return xp > bp && len(j.b)&1 == 1
+}
+
+// child returns the table for bucket h, or nil if the bucket has none.
+func (j *Jump6) child(h uint) *Jump6 {
+	if j.children == nil {
+		return nil
 	}
-	h := j.index(x)
-	lo, hi := j.offsets[h], j.offsets[h+1]
-	bucket := j.b[lo:hi]
-	if len(bucket) <= smallBucket {
-		return (int(lo)+rankSmall6(bucket, x))&1 == 1
+	word, bit := j.childBits[h>>6], uint64(1)<<(h&63)
+	if word&bit == 0 {
+		return nil
 	}
-	return (int(lo)+Rank6(bucket, x))&1 == 1
+	return &j.children[int(j.childRank[h>>6])+bits.OnesCount64(word&(bit-1))]
 }
 
 func (j *Jump6) index(k U128) uint64 {
-	return k.Hi << j.prefixBits >> j.indexShift
+	p := j.prefixBits
+	if p < 64 {
+		return (k.Hi<<p | k.Lo>>(64-p)) >> j.indexShift
+	}
+	return k.Lo << (p - 64) >> j.indexShift
 }
 
-// rankSmall6 is Rank6 with no branch that depends on the data.
-func rankSmall6(b []U128, x U128) int {
-	base, n := 0, len(b)
-	for n > 1 {
-		half := n >> 1
-		base += half &^ -above6(b[base+half-1], x)
-		n -= half
+// tableBitsFor returns the count of index bits for a table over n
+// boundaries whose keys differ in at most keyBits bits.
+func tableBitsFor(n, keyBits int) int {
+	return min(max(bits.Len(uint(n))-bucketBits, 0), maxTableBits, keyBits)
+}
+
+// commonPrefix6 returns the count of top bits that a and b share.
+func commonPrefix6(a, b U128) int {
+	if a.Hi != b.Hi {
+		return bits.LeadingZeros64(a.Hi ^ b.Hi)
 	}
-	if n == 1 {
-		base += 1 - above6(b[base], x)
-	}
-	return base
+	return 64 + bits.LeadingZeros64(a.Lo^b.Lo)
 }
 
 // above6 returns 1 if k > x, and 0 if not. It has no branch.

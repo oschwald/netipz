@@ -320,6 +320,7 @@ func testContains4(t *testing.T, build func(b []uint32) (contains func(uint32) b
 	}
 
 	cases := map[string][]uint32{
+		"clusters":       FromSpans4(clusterSpans4()),
 		"empty":          nil,
 		"all":            {0},
 		"one range":      {10, 41},
@@ -364,7 +365,24 @@ func testContains6(t *testing.T, build func(b []U128) (contains func(U128) bool)
 		dense[i] = Span[U128]{U128{0x20010db800000000, lo}, U128{0x20010db800000000, lo + rng.Uint64N(8)}}
 	}
 
+	// 100 single addresses that differ only in the lowest 8 bits.
+	sameTopBits := make([]Span[U128], 0, 100)
+	for lo := uint64(0); lo < 200; lo += 2 {
+		k := U128{0x20010db800000000, lo}
+		sameTopBits = append(sameTopBits, Span[U128]{k, k})
+	}
+
+	var clusters []Span[U128]
+	for range 150 {
+		hi := rng.Uint64()
+		for i := range uint64(40) {
+			k := U128{hi, 3 * i}
+			clusters = append(clusters, Span[U128]{k, k})
+		}
+	}
+
 	cases := map[string][]U128{
+		"clusters":     FromSpans6(clusters),
 		"empty":        nil,
 		"all":          {{0, 0}},
 		"one range":    {{0, 10}, {0, 41}},
@@ -373,6 +391,10 @@ func testContains6(t *testing.T, build func(b []U128) (contains func(U128) bool)
 		"highest only": {max128},
 		"spread":       FromSpans6(spread),
 		"dense":        FromSpans6(dense),
+		// Many ranges in one small network plus ranges spread over the
+		// space. One jump table cannot spread both.
+		"spread and dense": FromSpans6(slices.Concat(spread, dense)),
+		"one bucket":       FromSpans6(sameTopBits),
 	}
 	for name, b := range cases {
 		contains := build(b)
@@ -412,4 +434,96 @@ func TestContainsJump6(t *testing.T) {
 	testContains6(t, func(b []U128) func(U128) bool {
 		return NewJump6(b).Contains
 	})
+}
+
+func TestKey6NoZone(t *testing.T) {
+	want := U128{Hi: 0x20010db800000000, Lo: 1}
+	if k, ok := Key6NoZone(netip.MustParseAddr("2001:db8::1")); !ok || k != want {
+		t.Errorf("Key6NoZone(2001:db8::1) = %v, %v", k, ok)
+	}
+	mapped := U128{Lo: 0xffff0a000001}
+	if k, ok := Key6NoZone(netip.MustParseAddr("::ffff:10.0.0.1")); !ok || k != mapped {
+		t.Errorf("Key6NoZone(::ffff:10.0.0.1) = %v, %v", k, ok)
+	}
+	for _, s := range []string{"fe80::1%eth0", "fe80::1%a-very-long-zone-name", "10.0.0.1"} {
+		if _, ok := Key6NoZone(netip.MustParseAddr(s)); ok {
+			t.Errorf("Key6NoZone(%s) must not be ok", s)
+		}
+	}
+	if _, ok := Key6NoZone(netip.Addr{}); ok {
+		t.Error("Key6NoZone of the zero Addr must not be ok")
+	}
+}
+
+// The "clusters" case of testContains4 must use child tables in many words
+// of the bitmap, or that case does not test the bitmap.
+func TestJumpChildrenSpanWords(t *testing.T) {
+	j := NewJump4(FromSpans4(clusterSpans4()))
+	words := 0
+	for _, w := range j.childBits {
+		if w != 0 {
+			words++
+		}
+	}
+	if len(j.children) < 100 || words < 40 {
+		t.Errorf("got %d children in %d words, want at least 100 children in 40 words", len(j.children), words)
+	}
+}
+
+// clusterSpans4 returns 150 clusters of 40 single addresses each. Each
+// cluster needs a jump table of its own, and the clusters land in many
+// words of the bitmap that records which buckets have one.
+func clusterSpans4() []Span[uint32] {
+	rng := rand.New(rand.NewPCG(5, 6))
+	var clusters []Span[uint32]
+	for range 150 {
+		base := rng.Uint32() >> 1
+		for i := range uint32(40) {
+			clusters = append(clusters, Span[uint32]{base + 3*i, base + 3*i})
+		}
+	}
+	return clusters
+}
+
+// A merge result can be far shorter than its inputs. It must not keep their
+// capacity.
+func TestResultsHaveNoUnusedCapacity(t *testing.T) {
+	big := make([]uint32, 0, 2000)
+	for i := range uint32(2000) {
+		big = append(big, 10*i)
+	}
+	got := Merge4(big, []uint32{25, 27}, Intersect)
+	if want := []uint32{25, 27}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if cap(got) > 2*len(got) {
+		t.Errorf("Merge4: cap %d for %d boundaries", cap(got), len(got))
+	}
+
+	spans := make([]Span[uint32], 1000)
+	for i := range spans {
+		spans[i] = Span[uint32]{uint32(i), uint32(i)}
+	}
+	got = FromSpans4(spans)
+	if cap(got) > 2*len(got) {
+		t.Errorf("FromSpans4: cap %d for %d boundaries", cap(got), len(got))
+	}
+}
+
+func TestKey6PanicsOnIPv4(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("Key6 of an IPv4 address must panic, as Key4 of an IPv6 address does")
+		}
+	}()
+	Key6(netip.MustParseAddr("10.0.0.1"))
+}
+
+func TestMergePanicsOnUnknownOp(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("Merge4 with an unknown Op must panic")
+		}
+	}()
+	Merge4([]uint32{1, 2}, []uint32{3, 4}, Op(3))
 }

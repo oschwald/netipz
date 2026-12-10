@@ -72,10 +72,8 @@ func (s *boundsSet) Contains(ip netip.Addr) bool {
 	if ip.Is4() {
 		return layout.Contains4(s.v4, layout.Key4(ip))
 	}
-	if !ip.Is6() || ip.Zone() != "" {
-		return false
-	}
-	return layout.Contains6(s.v6, layout.Key6(ip))
+	k, ok := layout.Key6NoZone(ip)
+	return ok && layout.Contains6(s.v6, k)
 }
 
 func buildBounds(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
@@ -103,10 +101,8 @@ func (s *jumpSet) Contains(ip netip.Addr) bool {
 	if ip.Is4() {
 		return s.v4.Contains(layout.Key4(ip))
 	}
-	if !ip.Is6() || ip.Zone() != "" {
-		return false
-	}
-	return s.v6.Contains(layout.Key6(ip))
+	k, ok := layout.Key6NoZone(ip)
+	return ok && s.v6.Contains(k)
 }
 
 func buildJump(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
@@ -241,6 +237,10 @@ func boundsOf(ranges []netipx.IPRange) ([]uint32, []layout.U128) {
 	var spans4 []layout.Span[uint32]
 	var spans6 []layout.Span[layout.U128]
 	for _, r := range ranges {
+		// netipx skips an invalid range too.
+		if !r.IsValid() {
+			continue
+		}
 		if r.From().Is4() {
 			spans4 = append(spans4, layout.Span[uint32]{From: layout.Key4(r.From()), To: layout.Key4(r.To())})
 		} else {
