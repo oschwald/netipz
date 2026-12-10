@@ -2,6 +2,8 @@ package bench
 
 import (
 	"fmt"
+	"math/rand/v2"
+	"net/netip"
 	"os"
 	"runtime"
 	"testing"
@@ -20,7 +22,7 @@ const seed = 20261209
 
 // IPSET_BENCH_FULL=1 selects the full grid of the design. The default grid
 // is the part that answers how the implementations rank.
-var fullGrid = os.Getenv("IPSET_BENCH_FULL") != ""
+var fullGrid = os.Getenv("IPSET_BENCH_FULL") == "1"
 
 type inputCell struct {
 	shape gen.Shape
@@ -72,6 +74,42 @@ func BenchmarkContains(b *testing.B) {
 	}
 }
 
+// BenchmarkContainsRandom looks up a new random address on each lookup.
+// Each batch is a new draw, so the CPU cannot learn the queries. A draw can
+// give an address twice. The timer stops while a batch is made.
+func BenchmarkContainsRandom(b *testing.B) {
+	for _, in := range inputCells() {
+		b.Run(in.String(), func(b *testing.B) {
+			for _, im := range impls {
+				b.Run("impl="+im.name, func(b *testing.B) {
+					ranges := gen.Ranges(in.shape, in.fam, in.n, seed)
+					lookup, ok := im.build(ranges)
+					if !ok {
+						b.Skip("the implementation cannot hold this input")
+					}
+					reference, _ := buildNetipx(ranges)
+					rng := rand.New(rand.NewPCG(seed, 1))
+					q := make([]netip.Addr, queryBatch)
+					gen.RandomAddrs(rng, in.fam, q)
+					if got, want := lookup(q), reference(q); got != want {
+						b.Fatalf("got %d hits, netipx got %d", got, want)
+					}
+					hits := 0
+					for b.Loop() {
+						b.StopTimer()
+						gen.RandomAddrs(rng, in.fam, q)
+						b.StartTimer()
+						hits += lookup(q)
+					}
+					lookups := float64(b.N) * queryBatch
+					b.ReportMetric(float64(b.Elapsed().Nanoseconds())/lookups, "ns/lookup")
+					b.ReportMetric(float64(hits)/lookups, "hits/lookup")
+				})
+			}
+		})
+	}
+}
+
 func BenchmarkBuild(b *testing.B) {
 	for _, in := range inputCells() {
 		b.Run(in.String(), func(b *testing.B) {
@@ -108,7 +146,7 @@ func inputCells() []inputCell {
 		sizes = append([]int{10}, sizes...)
 		fams = append(fams, gen.Mixed)
 	}
-	if os.Getenv("IPSET_BENCH_10M") != "" {
+	if os.Getenv("IPSET_BENCH_10M") == "1" {
 		sizes = append(sizes, 10_000_000)
 	}
 
@@ -155,4 +193,14 @@ func builtRanges(ranges []netipx.IPRange) int {
 		panic(err)
 	}
 	return len(s.Ranges())
+}
+
+func TestBoundsOfSkipsInvalidRanges(t *testing.T) {
+	v4, v6 := boundsOf([]netipx.IPRange{
+		{},
+		netipx.IPRangeFrom(netip.MustParseAddr("10.0.0.9"), netip.MustParseAddr("10.0.0.1")),
+	})
+	if len(v4) != 0 || len(v6) != 0 {
+		t.Errorf("got %v and %v, want no boundaries", v4, v6)
+	}
 }

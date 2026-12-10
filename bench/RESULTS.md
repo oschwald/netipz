@@ -100,7 +100,8 @@ In order of effect:
    has no stall. This change alone halved every IPv6 number.
 2. **A short window in place of a search.** A lookup reads one table entry,
    then counts the boundaries at or below the key in the 4 array entries
-   that start at the bucket. The table has one bucket for each 2 boundaries.
+   that start at the bucket. The table has one bucket for each 1 to 2
+   boundaries, because the bucket count is a power of two.
    A CPU runs many lookups at the same time only if few instructions wait on
    each cache miss. A 16-entry window with a table of a quarter of the size
    was 2 to 3 times slower at every set size, and so was a binary search
@@ -123,7 +124,59 @@ Things that did not help:
 
 - These numbers measure batch throughput. A single cold lookup pays the
   full latency of two cache misses, and no layout here was tuned for that.
-- IPv4 at 1M ranges gained the least, 1.2 times. The table (4 MB) and the
+- IPv4 Clustered at 1,000 ranges gained the least, 1.13 times. IPv4 at 1M
+  ranges gained 1.2 times. The table (4 MB) and the
   array (8 MB) are both out of the L2 cache at that size.
 - The public `IPSet` type does not exist yet. The benchmark calls the
   internal layout through a small adapter.
+
+## A new random address on each lookup
+
+`BenchmarkContainsRandom` makes a new batch of random addresses for each
+pass over the set, with the timer stopped. No address repeats, so the CPU
+cannot learn the queries and the caches hold only what earlier random
+lookups left there.
+
+An IPv4 address is random over the whole space. An IPv6 address is random
+in `2000::/3`. Almost every lookup is a miss: the hit rate is 0% to 1%,
+except IPv4 BGP at 1M (9%) and IPv4 Unaligned at 100,000 (7%) and 1M (23%).
+
+One pass, pinned, `-benchtime 1s`. ns per lookup.
+
+| Input | netipx | jump | bart |
+| --- | ---: | ---: | ---: |
+| IPv4 Singles, 1,000 | 55.4 | 4.5 | 4.5 |
+| IPv4 Singles, 100,000 | 111.1 | 6.6 | 17.2 |
+| IPv4 Singles, 1M | 245.6 | 13.4 | 26.1 |
+| IPv4 BGP, 1,000 | 55.4 | 4.4 | 4.5 |
+| IPv4 BGP, 100,000 | 111.4 | 6.5 | 20.4 |
+| IPv4 BGP, 1M | 242.3 | 12.9 | 20.8 |
+| IPv4 Unaligned, 1,000 | 54.6 | 4.4 | 4.1 |
+| IPv4 Unaligned, 100,000 | 112.2 | 6.7 | 24.7 |
+| IPv4 Unaligned, 1M | 243.4 | 13.4 | 46.7 |
+| IPv4 Clustered, 1,000 | 40.8 | 3.9 | 5.2 |
+| IPv4 Clustered, 100,000 | 83.3 | 5.1 | 6.7 |
+| IPv4 Clustered, 1M | 122.5 | 9.8 | 18.8 |
+| IPv6 Singles, 1,000 | 54.1 | 7.5 | 5.5 |
+| IPv6 Singles, 100,000 | 109.0 | 12.9 | 10.3 |
+| IPv6 Singles, 1M | 243.3 | 42.7 | 61.7 |
+| IPv6 BGP, 1,000 | 53.1 | 7.5 | 5.5 |
+| IPv6 BGP, 100,000 | 108.6 | 12.9 | 10.2 |
+| IPv6 BGP, 1M | 245.2 | 43.0 | 53.4 |
+| IPv6 Unaligned, 1,000 | 53.5 | 7.4 | 5.4 |
+| IPv6 Unaligned, 100,000 | 107.2 | 12.9 | 16.0 |
+| IPv6 Unaligned, 1M | 239.9 | 42.5 | 71.9 |
+| IPv6 Clustered, 1,000 | 40.1 | 6.5 | 5.1 |
+| IPv6 Clustered, 100,000 | 82.5 | 8.7 | 12.3 |
+| IPv6 Clustered, 1M | 114.4 | 15.6 | 17.7 |
+
+- Against netipx the jump table is 5.6 to 18.8 times faster. The geometric
+  mean is 10.3.
+- Against `bart` the geometric mean is 1.34 in favor of the jump table.
+  `bart` is faster by 20% to 30% in 6 IPv6 cells: all 4 shapes at 1,000
+  ranges, and Singles and BGP at 100,000. It is also 7% faster for IPv4
+  Unaligned at 1,000. Almost every query here is a miss, and a random IPv6
+  address leaves a trie after a few bits. The jump table still pays the
+  key conversion and one table read.
+- IPv6 at 1M ranges costs 43 ns here, against 30 ns when the benchmark
+  repeats one batch. The repeated batch leaves part of the set in the cache.

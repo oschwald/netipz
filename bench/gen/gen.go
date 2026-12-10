@@ -140,6 +140,16 @@ func Queries(set []netipx.IPRange, fam Family, mix Mix, hitRate float64, n int, 
 	return out
 }
 
+// RandomAddrs fills out with random addresses in the families of fam. An
+// IPv4 address is random over the whole space. An IPv6 address is random
+// in 2000::/3, because a set of real networks has nothing outside it and a
+// lookup there ends at once.
+func RandomAddrs(rng *rand.Rand, fam Family, out []netip.Addr) {
+	for i := range out {
+		out[i] = randomAddr(rng, fam)
+	}
+}
+
 func ranges4(rng *rand.Rand, shape Shape, n int) []netipx.IPRange {
 	if shape == Huge {
 		return prefixRanges(
@@ -148,13 +158,21 @@ func ranges4(rng *rand.Rand, shape Shape, n int) []netipx.IPRange {
 		)
 	}
 
+	// BGP starts are on a /24 grid, which has 2^24 places. Above 1M ranges
+	// that grid is too full to hold n ranges that do not join, so the
+	// starts go on a /28 grid.
+	grid := uint32(0xFF)
+	if n > 1<<20 {
+		grid = 0xF
+	}
+
 	blocks := clusterBlocks4(n)
 	starts := make([]uint32, n)
 	for i := range starts {
 		starts[i] = rng.Uint32()
 		switch {
 		case shape == BGP:
-			starts[i] &^= 0xFF
+			starts[i] &^= grid
 		case shape == Clustered && rng.IntN(10) < 9:
 			block := blocks[rng.IntN(len(blocks))]
 			size := uint32(1) << (32 - block.Bits())
@@ -229,9 +247,11 @@ func addrIn(rng *rand.Rand, r netipx.IPRange) netip.Addr {
 		return layout.Addr4(from + uint32(rng.Uint64N(uint64(to-from)+1)))
 	}
 	from, to := layout.Key6(r.From()), layout.Key6(r.To())
+	// The span is the size of r, or 2^32 if r is larger.
 	span := uint64(1) << 32
-	if from.Hi == to.Hi && to.Lo-from.Lo < span {
-		span = to.Lo - from.Lo + 1
+	lo, borrow := bits.Sub64(to.Lo, from.Lo, 0)
+	if to.Hi-from.Hi-borrow == 0 && lo < span {
+		span = lo + 1
 	}
 	return layout.Addr6(add6(from, rng.Uint64N(span)))
 }
