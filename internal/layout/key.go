@@ -27,14 +27,46 @@ func Key4(ip netip.Addr) uint32 {
 	return binary.BigEndian.Uint32(b[:])
 }
 
-// Key6 returns ip as an integer. ip must be an IPv6 address. Key6 ignores
-// the zone.
+// Key6 returns ip as an integer. ip must be an IPv6 address, or Key6
+// panics. Key6 ignores the zone.
 func Key6(ip netip.Addr) U128 {
-	b := ip.As16()
-	return U128{
-		Hi: binary.BigEndian.Uint64(b[:8]),
-		Lo: binary.BigEndian.Uint64(b[8:]),
+	k, n := key6(ip)
+	if n < 16 {
+		panic("layout: Key6 of an address that is not IPv6")
 	}
+	return k
+}
+
+// Key6NoZone returns ip as an integer. ok is false if ip is not an IPv6
+// address or has a zone.
+func Key6NoZone(ip netip.Addr) (k U128, ok bool) {
+	k, n := key6(ip)
+	return k, n == 16
+}
+
+// key6 returns the first 16 bytes of the binary form of ip as an integer,
+// and the length of the binary form. The length is 16 for an IPv6 address
+// with no zone. The key is zero if the length is below 16.
+//
+// key6 does not use Addr.As16. As16 returns a 16-byte array, and the copy
+// of that array reads 16 bytes that were written as two 8-byte stores. The
+// CPU cannot forward such a read from its store buffer. In the benchmark
+// that stall cost about 4 ns for each conversion, and it stopped the CPU
+// from running lookups at the same time.
+func key6(ip netip.Addr) (k U128, n int) {
+	var buf [16]byte
+	b, err := ip.AppendBinary(buf[:0])
+	if err != nil {
+		// AppendBinary has no error path in Go 1.26.
+		panic(err)
+	}
+	if len(b) < 16 {
+		return U128{}, len(b)
+	}
+	return U128{
+		Hi: binary.BigEndian.Uint64(b),
+		Lo: binary.BigEndian.Uint64(b[8:]),
+	}, len(b)
 }
 
 // Addr4 returns the IPv4 address for k.
