@@ -12,8 +12,8 @@ import (
 	"github.com/oschwald/maxminddb-golang/v2"
 	"go4.org/netipx"
 
-	"github.com/oschwald/ipset"
-	"github.com/oschwald/ipset/internal/layout"
+	"github.com/oschwald/netipz"
+	"github.com/oschwald/netipz/internal/layout"
 )
 
 // maxPrefixes is the most prefixes that a prefix-based implementation gets.
@@ -123,7 +123,7 @@ func buildJump(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
 // buildPublic builds the exported IPSet, which is what a user of the module
 // gets.
 func buildPublic(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
-	var b ipset.IPSetBuilder
+	var b netipz.IPSetBuilder
 	for _, r := range ranges {
 		b.AddRange(r)
 	}

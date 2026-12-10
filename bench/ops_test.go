@@ -11,9 +11,9 @@ import (
 	"github.com/gaissmai/bart"
 	"go4.org/netipx"
 
-	"github.com/oschwald/ipset"
-	"github.com/oschwald/ipset/bench/gen"
-	"github.com/oschwald/ipset/internal/layout"
+	"github.com/oschwald/netipz"
+	"github.com/oschwald/netipz/bench/gen"
+	"github.com/oschwald/netipz/internal/layout"
 )
 
 // The benchmarks in this file compare the exported IPSet with netipx on
@@ -50,7 +50,7 @@ func BenchmarkOps(b *testing.B) {
 				benchOps[*netipx.IPSet, netipx.IPSetBuilder](b, fam, n)
 			})
 			b.Run(name+"/impl=public", func(b *testing.B) {
-				benchOps[*ipset.IPSet, ipset.IPSetBuilder](b, fam, n)
+				benchOps[*netipz.IPSet, netipz.IPSetBuilder](b, fam, n)
 			})
 		}
 	}
@@ -310,7 +310,7 @@ func benchLatency(b *testing.B, fam gen.Family, n int) {
 	q := gen.Queries(ranges, fam, gen.Uniform, 0.5, queryBatch, seed)
 
 	var nb netipx.IPSetBuilder
-	var ob ipset.IPSetBuilder
+	var ob netipz.IPSetBuilder
 	for _, r := range ranges {
 		nb.AddRange(r)
 		ob.AddRange(r)
@@ -333,7 +333,7 @@ func benchLatency(b *testing.B, fam gen.Family, n int) {
 	}
 	for _, ip := range q {
 		if want := ns.Contains(ip); os.Contains(ip) != want || bt.Contains(ip) != want {
-			b.Fatalf("Contains(%v): netipx has %v, and ipset or bart does not", ip, want)
+			b.Fatalf("Contains(%v): netipx has %v, and netipz or bart does not", ip, want)
 		}
 	}
 

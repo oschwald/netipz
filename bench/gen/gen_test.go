@@ -8,7 +8,7 @@ import (
 
 	"go4.org/netipx"
 
-	"github.com/oschwald/ipset/internal/layout"
+	"github.com/oschwald/netipz/internal/layout"
 )
 
 var (

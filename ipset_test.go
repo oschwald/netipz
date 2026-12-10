@@ -1,4 +1,4 @@
-package ipset
+package netipz
 
 import (
 	"math/rand/v2"

@@ -1,4 +1,4 @@
-package ipset
+package netipz
 
 import (
 	"math"
@@ -7,7 +7,7 @@ import (
 
 	"go4.org/netipx"
 
-	"github.com/oschwald/ipset/internal/layout"
+	"github.com/oschwald/netipz/internal/layout"
 )
 
 // IPSet is an immutable set of IP addresses. Make one with IPSetBuilder.

@@ -1,4 +1,4 @@
-# ipset
+# netipz
 
 A fast replacement for the `IPSet` of
 [netipx](https://pkg.go.dev/go4.org/netipx).

@@ -5,7 +5,7 @@
 // LICENSE.netipx and AUTHORS.netipx are the LICENSE and AUTHORS files of
 // netipx. They are in the same folder as this file.
 
-package ipset
+package netipz
 
 // This file is a port of the IPSet tests of go4.org/netipx (ipset_test.go
 // and example_test.go, with 3 helpers from netipx_test.go). The changes are the package and type names, the

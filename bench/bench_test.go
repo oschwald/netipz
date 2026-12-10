@@ -10,7 +10,7 @@ import (
 
 	"go4.org/netipx"
 
-	"github.com/oschwald/ipset/bench/gen"
+	"github.com/oschwald/netipz/bench/gen"
 )
 
 // queryBatch is the count of addresses in one lookup batch. A small batch

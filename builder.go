@@ -1,4 +1,4 @@
-// Package ipset is a fast replacement for the IPSet of go4.org/netipx.
+// Package netipz is a fast replacement for the IPSet of go4.org/netipx.
 //
 // The types and methods have the names and signatures of netipx.IPSet and
 // netipx.IPSetBuilder. The results are the same, with these exceptions:
@@ -6,7 +6,7 @@
 //   - ContainsRange reports false for a range that is not valid. netipx
 //     can report true for a range with From after To.
 //   - An error from IPSetBuilder.IPSet has no stack trace.
-package ipset
+package netipz
 
 import (
 	"errors"
@@ -16,7 +16,7 @@ import (
 
 	"go4.org/netipx"
 
-	"github.com/oschwald/ipset/internal/layout"
+	"github.com/oschwald/netipz/internal/layout"
 )
 
 // IPSetBuilder collects addresses, prefixes and ranges and makes an IPSet
@@ -155,7 +155,7 @@ func (b *IPSetBuilder) flush() {
 // changeAddr puts ip in the set, or takes it out if remove is true.
 func (b *IPSetBuilder) changeAddr(ip netip.Addr, remove bool) {
 	if !ip.IsValid() {
-		b.invalid = append(b.invalid, errors.New("ipset: "+opName(remove)+" of an address that is not valid"))
+		b.invalid = append(b.invalid, errors.New("netipz: "+opName(remove)+" of an address that is not valid"))
 		return
 	}
 	b.pend(netipx.IPRangeFrom(ip, ip), remove)
@@ -185,7 +185,7 @@ func (b *IPSetBuilder) pendSpans(v4 []layout.Span[uint32], v6 []layout.Span[layo
 func (b *IPSetBuilder) changePrefix(p netip.Prefix, remove bool) {
 	if !p.IsValid() {
 		b.invalid = append(b.invalid, fmt.Errorf(
-			"ipset: %sPrefix of %v/%d, which is not a valid prefix", opName(remove), p.Addr(), p.Bits()))
+			"netipz: %sPrefix of %v/%d, which is not a valid prefix", opName(remove), p.Addr(), p.Bits()))
 		return
 	}
 	b.pend(netipx.RangeOfPrefix(p), remove)
@@ -195,7 +195,7 @@ func (b *IPSetBuilder) changePrefix(p netip.Prefix, remove bool) {
 func (b *IPSetBuilder) changeRange(r netipx.IPRange, remove bool) {
 	if !r.IsValid() {
 		b.invalid = append(b.invalid, fmt.Errorf(
-			"ipset: %sRange of %v to %v, which is not a valid range", opName(remove), r.From(), r.To()))
+			"netipz: %sRange of %v to %v, which is not a valid range", opName(remove), r.From(), r.To()))
 		return
 	}
 	b.pend(r, remove)
