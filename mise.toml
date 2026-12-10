@@ -1,0 +1,7 @@
+[settings]
+lockfile = true
+locked = true
+
+[tools]
+go = "latest"
+golangci-lint = "latest"
