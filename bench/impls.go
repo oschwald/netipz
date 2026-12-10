@@ -125,7 +125,7 @@ func buildJump(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
 func buildPublic(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
 	var b netipz.IPSetBuilder
 	for _, r := range ranges {
-		b.AddRange(r)
+		b.AddRange(ourRange(r))
 	}
 	s, err := b.IPSet()
 	if err != nil {
@@ -271,4 +271,9 @@ func prefixesOf(ranges []netipx.IPRange) (prefixes []netip.Prefix, ok bool) {
 		}
 	}
 	return prefixes, true
+}
+
+// ourRange converts a generated range to a range of netipz.
+func ourRange(r netipx.IPRange) netipz.IPRange {
+	return netipz.IPRangeFrom(r.From(), r.To())
 }

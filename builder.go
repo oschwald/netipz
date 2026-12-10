@@ -1,11 +1,3 @@
-// Package netipz is a fast replacement for the IPSet of go4.org/netipx.
-//
-// The types and methods have the names and signatures of netipx.IPSet and
-// netipx.IPSetBuilder. The results are the same, with these exceptions:
-//
-//   - ContainsRange reports false for a range that is not valid. netipx
-//     can report true for a range with From after To.
-//   - An error from IPSetBuilder.IPSet has no stack trace.
 package netipz
 
 import (
@@ -13,8 +5,6 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
-
-	"go4.org/netipx"
 
 	"github.com/oschwald/netipz/internal/layout"
 )
@@ -76,7 +66,7 @@ func (b *IPSetBuilder) Add(ip netip.Addr) { b.changeAddr(ip, false) }
 func (b *IPSetBuilder) AddPrefix(p netip.Prefix) { b.changePrefix(p, false) }
 
 // AddRange puts every address of r in the set.
-func (b *IPSetBuilder) AddRange(r netipx.IPRange) { b.changeRange(r, false) }
+func (b *IPSetBuilder) AddRange(r IPRange) { b.changeRange(r, false) }
 
 // AddSet puts every address of set in the builder. A nil set adds nothing.
 func (b *IPSetBuilder) AddSet(set *IPSet) {
@@ -92,7 +82,7 @@ func (b *IPSetBuilder) Remove(ip netip.Addr) { b.changeAddr(ip, true) }
 func (b *IPSetBuilder) RemovePrefix(p netip.Prefix) { b.changePrefix(p, true) }
 
 // RemoveRange takes every address of r out of the set.
-func (b *IPSetBuilder) RemoveRange(r netipx.IPRange) { b.changeRange(r, true) }
+func (b *IPSetBuilder) RemoveRange(r IPRange) { b.changeRange(r, true) }
 
 // RemoveSet takes every address of set out of the builder. A nil set
 // removes nothing.
@@ -158,12 +148,12 @@ func (b *IPSetBuilder) changeAddr(ip netip.Addr, remove bool) {
 		b.invalid = append(b.invalid, errors.New("netipz: "+opName(remove)+" of an address that is not valid"))
 		return
 	}
-	b.pend(netipx.IPRangeFrom(ip, ip), remove)
+	b.pend(IPRangeFrom(ip, ip), remove)
 }
 
 // pend adds r to the pending ranges. r must be valid.
-func (b *IPSetBuilder) pend(r netipx.IPRange, remove bool) {
-	if r.From().Is4() {
+func (b *IPSetBuilder) pend(r IPRange, remove bool) {
+	if r.from.Is4() {
 		b.pendSpans([]layout.Span[uint32]{span4(r)}, nil, remove)
 	} else {
 		b.pendSpans(nil, []layout.Span[layout.U128]{span6(r)}, remove)
@@ -188,11 +178,11 @@ func (b *IPSetBuilder) changePrefix(p netip.Prefix, remove bool) {
 			"netipz: %sPrefix of %v/%d, which is not a valid prefix", opName(remove), p.Addr(), p.Bits()))
 		return
 	}
-	b.pend(netipx.RangeOfPrefix(p), remove)
+	b.pend(RangeOfPrefix(p), remove)
 }
 
 // changeRange is changeAddr for every address of r.
-func (b *IPSetBuilder) changeRange(r netipx.IPRange, remove bool) {
+func (b *IPSetBuilder) changeRange(r IPRange, remove bool) {
 	if !r.IsValid() {
 		b.invalid = append(b.invalid, fmt.Errorf(
 			"netipz: %sRange of %v to %v, which is not a valid range", opName(remove), r.From(), r.To()))
@@ -252,13 +242,13 @@ func apply6(a, b []layout.U128, op layout.Op) []layout.U128 {
 }
 
 // span4 returns the keys of r. r must be a valid IPv4 range.
-func span4(r netipx.IPRange) layout.Span[uint32] {
-	return layout.Span[uint32]{From: layout.Key4(r.From()), To: layout.Key4(r.To())}
+func span4(r IPRange) layout.Span[uint32] {
+	return layout.Span[uint32]{From: layout.Key4(r.from), To: layout.Key4(r.to)}
 }
 
 // span6 returns the keys of r. r must be a valid IPv6 range.
-func span6(r netipx.IPRange) layout.Span[layout.U128] {
-	return layout.Span[layout.U128]{From: layout.Key6(r.From()), To: layout.Key6(r.To())}
+func span6(r IPRange) layout.Span[layout.U128] {
+	return layout.Span[layout.U128]{From: layout.Key6(r.from), To: layout.Key6(r.to)}
 }
 
 // opName returns the first word of the name of the method that makes a

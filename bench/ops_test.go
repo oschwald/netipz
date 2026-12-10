@@ -20,22 +20,22 @@ import (
 // the operations other than a batch of lookups.
 
 // setAPI is the part of the IPSet API that both packages have.
-type setAPI[S any] interface {
+type setAPI[S any, R any] interface {
 	Contains(netip.Addr) bool
 	ContainsPrefix(netip.Prefix) bool
 	OverlapsPrefix(netip.Prefix) bool
 	Overlaps(S) bool
-	Ranges() []netipx.IPRange
+	Ranges() []R
 	Prefixes() []netip.Prefix
 }
 
 // builderAPI is the part of the IPSetBuilder API that both packages have.
-type builderAPI[S any, B any] interface {
+type builderAPI[S any, R any, B any] interface {
 	*B
 	Clone() *B
 	Add(netip.Addr)
 	Remove(netip.Addr)
-	AddRange(netipx.IPRange)
+	AddRange(R)
 	AddSet(S)
 	RemoveSet(S)
 	Intersect(S)
@@ -47,10 +47,10 @@ func BenchmarkOps(b *testing.B) {
 		for _, n := range []int{1000, 100_000, 1_000_000} {
 			name := fmt.Sprintf("fam=%v/n=%d", fam, n)
 			b.Run(name+"/impl=netipx", func(b *testing.B) {
-				benchOps[*netipx.IPSet, netipx.IPSetBuilder](b, fam, n)
+				benchOps[*netipx.IPSet, netipx.IPRange, netipx.IPSetBuilder](b, fam, n, func(r netipx.IPRange) netipx.IPRange { return r })
 			})
 			b.Run(name+"/impl=public", func(b *testing.B) {
-				benchOps[*netipz.IPSet, netipz.IPSetBuilder](b, fam, n)
+				benchOps[*netipz.IPSet, netipz.IPRange, netipz.IPSetBuilder](b, fam, n, ourRange)
 			})
 		}
 	}
@@ -129,13 +129,17 @@ func BenchmarkNested(b *testing.B) {
 	}
 }
 
-func benchOps[S setAPI[S], B any, PB builderAPI[S, B]](b *testing.B, fam gen.Family, n int) {
+// benchOps runs the operations. toRange converts a generated range to the
+// range type of the package under test.
+func benchOps[S setAPI[S, R], R any, B any, PB builderAPI[S, R, B]](
+	b *testing.B, fam gen.Family, n int, toRange func(netipx.IPRange) R,
+) {
 	ranges := gen.Ranges(gen.BGP, fam, n, seed)
 	other := gen.Ranges(gen.BGP, fam, n, seed+1)
 	mk := func(b *testing.B, rr []netipx.IPRange) (PB, S) {
 		bld := PB(new(B))
 		for _, r := range rr {
-			bld.AddRange(r)
+			bld.AddRange(toRange(r))
 		}
 		s, err := bld.IPSet()
 		if err != nil {
@@ -313,7 +317,7 @@ func benchLatency(b *testing.B, fam gen.Family, n int) {
 	var ob netipz.IPSetBuilder
 	for _, r := range ranges {
 		nb.AddRange(r)
-		ob.AddRange(r)
+		ob.AddRange(ourRange(r))
 	}
 	ns, err := nb.IPSet()
 	if err != nil {

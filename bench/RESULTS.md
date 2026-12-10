@@ -206,11 +206,11 @@ IPv4 sets with lengths like a routing table. IPv6 gave the same ranking.
 | `Overlaps` with a set that shares no address, per range | 1,000 | 11,355 ns | 17 ns |
 | `ContainsPrefix`, per query | 1M | 3.9 ms | 99 ns |
 | `OverlapsPrefix`, per query | 1M | 7.7 ms | 100 ns |
-| `Ranges`, IPv4, per range | 1,000 | 6.5 ns | 13.9 ns |
-| | 1M | 12.7 ns | 12.6 ns |
-| `Ranges`, IPv6, per range | 1,000 | 5.6 ns | 18.2 ns |
-| | 1M | 17.3 ns | 18.1 ns |
-| `Prefixes`, per range | 1M | 49 ns | 47 ns |
+| `Ranges`, IPv4, per range | 1,000 | 6.5 ns | 9.0 ns |
+| | 1M | 12.7 ns | 8.5 ns |
+| `Ranges`, IPv6, per range | 1,000 | 5.6 ns | 14.1 ns |
+| | 1M | 17.3 ns | 13.3 ns |
+| `Prefixes`, per range | 1M | 49 ns | 29 ns |
 
 - The first row was 14 times slower than netipx before the builder
   learned to keep the ranges of a small set for one later merge (36 ms and
@@ -218,15 +218,15 @@ IPv4 sets with lengths like a routing table. IPv6 gave the same ranking.
 - netipx scans every range for `ContainsRange`, `OverlapsRange` and the
   prefix forms, and compares every pair of ranges for `Overlaps`. One
   `Overlaps` call on 2 sets of 100,000 ranges took 110 seconds.
-- `Ranges` is slower than netipx below about 1M ranges: 2.1 times for
-  IPv4 and 3.3 times for IPv6 at 1,000 ranges. netipx stores the ranges
-  and copies them. This package stores integers and makes each address.
-  At 1M ranges the copy is as slow as the conversion. `Prefixes` is
-  within 12% of netipx at every size.
-- `Ranges` for IPv6 took 31 ns per range before it wrote the bytes of a
-  chunk of keys first and made the addresses after that. `netipx.IPRange`
-  has no exported fields, so each range needs a call of
-  `netipx.IPRangeFrom`, and that call sets the floor at about 10 ns.
+- `Ranges` is slower than netipx below 1M ranges: 1.4 times for IPv4 and
+  2.5 times for IPv6 at 1,000 ranges. netipx stores the ranges and copies
+  them. This package stores integers and makes each address. At 1M ranges
+  the copy is slower than the conversion.
+- `Prefixes` is 1.4 to 2.1 times faster than netipx at every size.
+- `Ranges` for IPv6 took 31 ns per range at first. Two changes made it
+  faster. It now writes the bytes of a chunk of keys first and makes the
+  addresses after that. It also fills each `IPRange` in place, which it
+  could not do while the range type was that of netipx.
 
 ### One lookup at a time
 

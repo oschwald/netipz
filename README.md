@@ -1,22 +1,24 @@
 # netipz
 
-A fast replacement for the `IPSet` of
-[netipx](https://pkg.go.dev/go4.org/netipx).
+A replacement for [netipx](https://pkg.go.dev/go4.org/netipx) with a fast
+`IPSet`.
 
 `netipx.IPSet` does a binary search over a slice of ranges for each
-lookup. That gets slow when a set holds many networks. This package keeps
-the same API and answers `Contains` about 10 times faster.
+lookup. That gets slow when a set holds many networks. This package has
+the whole API of netipx and answers `Contains` about 10 times faster. It
+is a new implementation and needs only the standard library.
 
 Work in progress. The module path is a placeholder, and there is no
 release yet.
 
 ## Usage
 
-`IPSet` and `IPSetBuilder` have the names and signatures of the netipx
-types. In most code the import is the only change.
+Every exported name of netipx is here with the same signature: `IPSet`,
+`IPSetBuilder`, `IPRange` and the helper functions. In most code the
+import is the only change.
 
 ```go
-var b ipset.IPSetBuilder
+var b netipz.IPSetBuilder
 b.AddPrefix(netip.MustParsePrefix("10.0.0.0/8"))
 b.RemovePrefix(netip.MustParsePrefix("10.1.0.0/16"))
 s, err := b.IPSet()
@@ -26,15 +28,17 @@ if err != nil {
 s.Contains(netip.MustParseAddr("10.2.3.4")) // true
 ```
 
-Ranges are still `netipx.IPRange` values, so the package depends on
-netipx. It needs Go 1.26 or later.
+A `netipz.IPRange` is not a `netipx.IPRange`. To pass a range to code
+that still uses netipx, make a new one from `From` and `To`.
+
+The package needs Go 1.26 or later.
 
 ## Performance
 
 `Contains`, in ns per lookup, with a new random address on each lookup.
 The sets hold prefixes with lengths like a routing table.
 
-| Set | netipx | ipset |
+| Set | netipx | netipz |
 | --- | ---: | ---: |
 | IPv4, 100,000 prefixes | 111 | 6.5 |
 | IPv4, 1,000,000 prefixes | 242 | 12.9 |
@@ -62,11 +66,19 @@ go test -run '^$' -bench Contains
 - `ContainsRange` reports false for a range that is not valid. netipx can
   report true for a range with `From` after `To`.
 - An error from `IPSetBuilder.IPSet` has no stack trace.
+- The text of an error can differ.
+- `go vet` rejects an `IPSet` as the argument of a `%s` verb, and it
+  accepts one of netipx. Print `set.Ranges()` instead.
+- `AddrPrior` returns the zero `Addr` for every `Addr` that is not valid.
+  netipx returns an IPv6 address for one that is not the zero `Addr`, such
+  as the result of `netip.Addr{}.Next()`.
 
-All other results are the same. The package runs the `IPSet` tests of
-netipx, and a fuzz test compares every operation with netipx:
+All other results are the same. The module in `conformance/` runs the
+`IPSet` tests of netipx. It also calls every function with the same input
+in both packages, and a fuzz test compares every set operation:
 
 ```sh
+cd conformance
 go test -fuzz=FuzzAgainstNetipx -fuzztime=1m -fuzzminimizetime=1s .
 ```
 
@@ -87,6 +99,7 @@ Union, intersection and subtraction are each one pass over 2 arrays.
 
 ISC. See [LICENSE](LICENSE).
 
-`netipx_port_test.go` holds the `IPSet` tests of netipx. That file is under
-the BSD 3-clause license of netipx, which is in
-[LICENSE.netipx](LICENSE.netipx).
+`conformance/ported_test.go` holds the `IPSet` tests of netipx. That file
+is under the BSD 3-clause license of netipx, which is in
+[conformance/LICENSE.netipx](conformance/LICENSE.netipx). The folder is a
+module of its own, so the package that you import is ISC only.

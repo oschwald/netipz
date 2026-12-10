@@ -1,10 +1,11 @@
-package netipz
+package conformance
 
 import (
 	"net/netip"
 	"slices"
 	"testing"
 
+	"github.com/oschwald/netipz"
 	"go4.org/netipx"
 )
 
@@ -23,8 +24,8 @@ func FuzzAgainstNetipx(f *testing.F) {
 	universe := fuzzUniverse()
 	f.Fuzz(func(t *testing.T, data []byte) {
 		d := &fuzzInput{data: data}
-		ours, ref := new(IPSetBuilder), new(netipx.IPSetBuilder)
-		otherOurs, otherRef := new(IPSet), new(netipx.IPSet)
+		ours, ref := new(netipz.IPSetBuilder), new(netipx.IPSetBuilder)
+		otherOurs, otherRef := new(netipz.IPSet), new(netipx.IPSet)
 		for len(d.data) > 0 {
 			switch d.byte() % 12 {
 			case 0:
@@ -38,7 +39,7 @@ func FuzzAgainstNetipx(f *testing.F) {
 			case 2:
 				r := d.ipRange()
 				ours.AddRange(r)
-				ref.AddRange(r)
+				ref.AddRange(refRange(r))
 			case 3:
 				ip := d.addr()
 				ours.Remove(ip)
@@ -50,7 +51,7 @@ func FuzzAgainstNetipx(f *testing.F) {
 			case 5:
 				r := d.ipRange()
 				ours.RemoveRange(r)
-				ref.RemoveRange(r)
+				ref.RemoveRange(refRange(r))
 			case 6:
 				ours.Complement()
 				ref.Complement()
@@ -94,11 +95,11 @@ func FuzzAgainstNetipx(f *testing.F) {
 			r, p := q.ipRange(), q.prefix()
 			// netipx can report true for a range that is not valid. This
 			// package reports false.
-			wantContains := r.IsValid() && want.ContainsRange(r)
+			wantContains := r.IsValid() && want.ContainsRange(refRange(r))
 			if g := got.ContainsRange(r); g != wantContains {
 				t.Fatalf("ContainsRange(%v) = %v, want %v. Ranges: %v", r, g, wantContains, want.Ranges())
 			}
-			if g, w := got.OverlapsRange(r), want.OverlapsRange(r); g != w {
+			if g, w := got.OverlapsRange(r), want.OverlapsRange(refRange(r)); g != w {
 				t.Fatalf("OverlapsRange(%v) = %v, netipx has %v. Ranges: %v", r, g, w, want.Ranges())
 			}
 			if g, w := got.ContainsPrefix(p), want.ContainsPrefix(p); g != w {
@@ -126,6 +127,11 @@ func FuzzAgainstNetipx(f *testing.F) {
 				t.Fatalf("RemoveFreePrefix(%d) = %v, %v. netipx has %v, %v", bits, p, ok, wantP, wantOK)
 			}
 			fuzzSameRanges(t, "the rest after RemoveFreePrefix", rest, wantRest)
+			// A caller can write to the new set, so it matters whether
+			// the set is the receiver.
+			if (rest == got) != (wantRest == want) {
+				t.Fatalf("RemoveFreePrefix(%d): the new set is the receiver = %v, netipx has %v", bits, rest == got, wantRest == want)
+			}
 		}
 	})
 }
@@ -176,19 +182,19 @@ func (d *fuzzInput) prefix() netip.Prefix {
 
 // ipRange returns a range. It can have From after To and can mix address
 // families.
-func (d *fuzzInput) ipRange() netipx.IPRange {
-	return netipx.IPRangeFrom(d.addr(), d.addr())
+func (d *fuzzInput) ipRange() netipz.IPRange {
+	return netipz.IPRangeFrom(d.addr(), d.addr())
 }
 
 // set returns the same small set for this package and for netipx.
-func (d *fuzzInput) set(t *testing.T) (*IPSet, *netipx.IPSet) {
-	var ours IPSetBuilder
+func (d *fuzzInput) set(t *testing.T) (*netipz.IPSet, *netipx.IPSet) {
+	var ours netipz.IPSetBuilder
 	var ref netipx.IPSetBuilder
 	n := d.byte()
 	for range 1 + n%3 {
 		r := d.ipRange()
 		ours.AddRange(r)
-		ref.AddRange(r)
+		ref.AddRange(refRange(r))
 	}
 	if n&0x80 != 0 {
 		ours.Complement()
@@ -200,8 +206,8 @@ func (d *fuzzInput) set(t *testing.T) (*IPSet, *netipx.IPSet) {
 // fuzzSameSet builds a set from each builder. The two calls must agree on
 // whether the builder had input that was not valid, and on the ranges.
 func fuzzSameSet(
-	t *testing.T, what string, ours *IPSetBuilder, ref *netipx.IPSetBuilder,
-) (*IPSet, *netipx.IPSet) {
+	t *testing.T, what string, ours *netipz.IPSetBuilder, ref *netipx.IPSetBuilder,
+) (*netipz.IPSet, *netipx.IPSet) {
 	t.Helper()
 	got, err := ours.IPSet()
 	want, wantErr := ref.IPSet()
@@ -212,9 +218,9 @@ func fuzzSameSet(
 	return got, want
 }
 
-func fuzzSameRanges(t *testing.T, what string, got *IPSet, want *netipx.IPSet) {
+func fuzzSameRanges(t *testing.T, what string, got *netipz.IPSet, want *netipx.IPSet) {
 	t.Helper()
-	if g, w := got.Ranges(), want.Ranges(); !slices.Equal(g, w) {
+	if g, w := got.Ranges(), want.Ranges(); !sameRanges(g, w) {
 		t.Fatalf("%s has the ranges %v, netipx has %v", what, g, w)
 	}
 }

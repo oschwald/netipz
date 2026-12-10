@@ -1,7 +1,6 @@
 package netipz
 
 import (
-	"math/rand/v2"
 	"net/netip"
 	"reflect"
 	"runtime/debug"
@@ -9,8 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"go4.org/netipx"
 )
 
 func TestBuilderOrder(t *testing.T) {
@@ -63,12 +60,12 @@ func TestBuilderInvalidInput(t *testing.T) {
 	var b IPSetBuilder
 	b.Add(netip.Addr{})
 	b.AddPrefix(netip.Prefix{})
-	b.AddRange(netipx.IPRange{})
-	b.AddRange(netipx.IPRangeFrom(addr("10.0.0.2"), addr("10.0.0.1")))
-	b.AddRange(netipx.IPRangeFrom(addr("10.0.0.1"), addr("::1")))
+	b.AddRange(IPRange{})
+	b.AddRange(IPRangeFrom(addr("10.0.0.2"), addr("10.0.0.1")))
+	b.AddRange(IPRangeFrom(addr("10.0.0.1"), addr("::1")))
 	b.Remove(netip.Addr{})
 	b.RemovePrefix(netip.Prefix{})
-	b.RemoveRange(netipx.IPRange{})
+	b.RemoveRange(IPRange{})
 	b.Add(addr("10.0.0.1"))
 
 	s, err := b.IPSet()
@@ -93,7 +90,7 @@ func TestBuilderInvalidInput(t *testing.T) {
 	wantRanges(t, s, "10.0.0.1-10.0.0.1")
 }
 
-// netipx.IPRangeFrom drops the zone, so an address with a zone goes in as
+// IPRangeFrom drops the zone, so an address with a zone goes in as
 // the address with no zone.
 func TestBuilderDropsZones(t *testing.T) {
 	var b IPSetBuilder
@@ -395,13 +392,13 @@ func TestRangeAndPrefixQueries(t *testing.T) {
 
 	// A range with From after To is not valid. netipx reports true for
 	// ContainsRange here. This package reports false.
-	reversed := netipx.IPRangeFrom(addr("10.0.0.9"), addr("10.0.0.1"))
+	reversed := IPRangeFrom(addr("10.0.0.9"), addr("10.0.0.1"))
 	check("ContainsRange(reversed)", s.ContainsRange(reversed), false)
 	check("OverlapsRange(reversed)", s.OverlapsRange(reversed), false)
-	mixed := netipx.IPRangeFrom(addr("10.0.0.1"), addr("fd00::1"))
+	mixed := IPRangeFrom(addr("10.0.0.1"), addr("fd00::1"))
 	check("ContainsRange(mixed)", s.ContainsRange(mixed), false)
 	check("OverlapsRange(mixed)", s.OverlapsRange(mixed), false)
-	check("ContainsRange(zero)", s.ContainsRange(netipx.IPRange{}), false)
+	check("ContainsRange(zero)", s.ContainsRange(IPRange{}), false)
 
 	check("Overlaps(10.0.1.255/32)", s.Overlaps(setOf(t, "10.0.1.255/32")), true)
 	check("Overlaps(10.0.2.0/24)", s.Overlaps(setOf(t, "10.0.2.0/24")), false)
@@ -474,9 +471,9 @@ func setOf(t *testing.T, prefixes ...string) *IPSet {
 	return build(t, &b)
 }
 
-func addr(s string) netip.Addr    { return netip.MustParseAddr(s) }
-func pfx(s string) netip.Prefix   { return netip.MustParsePrefix(s) }
-func rng(s string) netipx.IPRange { return netipx.MustParseIPRange(s) }
+func addr(s string) netip.Addr  { return netip.MustParseAddr(s) }
+func pfx(s string) netip.Prefix { return netip.MustParsePrefix(s) }
+func rng(s string) IPRange      { return MustParseIPRange(s) }
 
 // A prefix length above the length of the address gives a prefix that is
 // not valid and a copy of s. netipx does the same.
@@ -492,93 +489,21 @@ func TestRemoveFreePrefixLengthOutOfRange(t *testing.T) {
 	}
 }
 
-// The builder merges a large set at once and keeps the ranges of a small
-// set for later. This test mixes both kinds with single adds and removes
-// and checks the result against netipx.
-func TestSetOpsOfMixedSizesMatchNetipx(t *testing.T) {
-	rng := rand.New(rand.NewPCG(11, 12))
-	randomRange := func() netipx.IPRange {
-		from := rng.Uint32N(1 << 20)
-		to := from + rng.Uint32N(64)
-		if rng.IntN(4) == 0 {
-			return netipx.IPRangeFrom(
-				netip.AddrFrom16([16]byte{0: 0xfd, 13: byte(from >> 16), 14: byte(from >> 8), 15: byte(from)}),
-				netip.AddrFrom16([16]byte{0: 0xfd, 13: byte(to >> 16), 14: byte(to >> 8), 15: byte(to)}),
-			)
-		}
-		return netipx.IPRangeFrom(
-			netip.AddrFrom4([4]byte{10, byte(from >> 16), byte(from >> 8), byte(from)}),
-			netip.AddrFrom4([4]byte{10, byte(to >> 16), byte(to >> 8), byte(to)}),
-		)
-	}
-	sets := func(n int) (*IPSet, *netipx.IPSet) {
-		var ours IPSetBuilder
-		var ref netipx.IPSetBuilder
-		for range n {
-			r := randomRange()
-			ours.AddRange(r)
-			ref.AddRange(r)
-		}
-		got, _ := ours.IPSet()
-		want, _ := ref.IPSet()
-		return got, want
-	}
-
-	var ours IPSetBuilder
-	var ref netipx.IPSetBuilder
-	for step := range 400 {
-		size := 1 + rng.IntN(3)
-		if rng.IntN(10) == 0 {
-			size = 500
-		}
-		got, want := sets(size)
-		r := randomRange()
-		switch rng.IntN(5) {
-		case 0, 1:
-			ours.AddSet(got)
-			ref.AddSet(want)
-		case 2:
-			ours.RemoveSet(got)
-			ref.RemoveSet(want)
-		case 3:
-			ours.AddRange(r)
-			ref.AddRange(r)
-		case 4:
-			ours.RemoveRange(r)
-			ref.RemoveRange(r)
-		}
-		if step%50 != 49 {
-			continue
-		}
-		g, _ := ours.IPSet()
-		w, _ := ref.IPSet()
-		if !slices.Equal(g.Ranges(), w.Ranges()) {
-			t.Fatalf("step %d: the ranges differ from netipx", step)
-		}
-	}
-}
-
 // Ranges converts IPv6 boundaries in chunks. This set has more ranges than
 // one chunk, a range that ends where the low 64 bits wrap, and a range that
 // ends at the highest address.
 func TestRangesOfLargeIPv6Set(t *testing.T) {
-	var ours IPSetBuilder
-	var ref netipx.IPSetBuilder
-	add := func(r netipx.IPRange) {
-		ours.AddRange(r)
-		ref.AddRange(r)
-	}
+	var b IPSetBuilder
+	var want []IPRange
 	for i := range 1000 {
 		ip := netip.AddrFrom16([16]byte{0: 0xfd, 13: byte(i >> 8), 14: byte(i)})
-		add(netipx.IPRangeFrom(ip, ip.Next().Next()))
+		want = append(want, IPRangeFrom(ip, ip.Next().Next()))
 	}
-	add(rng("fe00::-fe00::ffff:ffff:ffff:ffff"))
-	add(rng("ffff::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"))
-	add(rng("10.0.0.0-10.0.0.9"))
-	add(rng("255.0.0.0-255.255.255.255"))
-	got, want := build(t, &ours), ref.IPSet
-	w, _ := want()
-	if !slices.Equal(got.Ranges(), w.Ranges()) {
-		t.Errorf("got %d ranges that differ from the %d of netipx", len(got.Ranges()), len(w.Ranges()))
+	want = append(want, rng("fe00::-fe00::ffff:ffff:ffff:ffff"), rng("ffff::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"))
+	for _, r := range want {
+		b.AddRange(r)
+	}
+	if got := build(t, &b).Ranges(); !slices.Equal(got, want) {
+		t.Errorf("got %d ranges that differ from the %d that went in", len(got), len(want))
 	}
 }

@@ -5,7 +5,7 @@
 // LICENSE.netipx and AUTHORS.netipx are the LICENSE and AUTHORS files of
 // netipx. They are in the same folder as this file.
 
-package netipz
+package conformance
 
 // This file is a port of the IPSet tests of go4.org/netipx (ipset_test.go
 // and example_test.go, with 3 helpers from netipx_test.go). The changes are the package and type names, the
@@ -21,7 +21,7 @@ import (
 	"reflect"
 	"testing"
 
-	"go4.org/netipx"
+	. "github.com/oschwald/netipz"
 )
 
 func buildIPSet(b *IPSetBuilder) *IPSet {
@@ -36,7 +36,7 @@ func TestIPSet(t *testing.T) {
 	tests := []struct {
 		name         string
 		f            func(s *IPSetBuilder)
-		wantRanges   []netipx.IPRange
+		wantRanges   []IPRange
 		wantPrefixes []netip.Prefix  // non-nil to test
 		wantContains map[string]bool // optional non-exhaustive IPs to test for in resulting set
 	}{
@@ -47,10 +47,10 @@ func TestIPSet(t *testing.T) {
 				s.AddPrefix(mustIPPrefix("::/0"))
 				s.RemovePrefix(mustIPPrefix("10.2.0.0/16"))
 			},
-			wantRanges: []netipx.IPRange{
-				netipx.IPRangeFrom(mustIP("10.0.0.0"), mustIP("10.1.255.255")),
-				netipx.IPRangeFrom(mustIP("10.3.0.0"), mustIP("10.255.255.255")),
-				netipx.IPRangeFrom(mustIP("::"), mustIP("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")),
+			wantRanges: []IPRange{
+				IPRangeFrom(mustIP("10.0.0.0"), mustIP("10.1.255.255")),
+				IPRangeFrom(mustIP("10.3.0.0"), mustIP("10.255.255.255")),
+				IPRangeFrom(mustIP("::"), mustIP("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")),
 			},
 		},
 		{
@@ -59,8 +59,8 @@ func TestIPSet(t *testing.T) {
 				s.AddPrefix(mustIPPrefix("10.0.0.0/8"))
 				s.AddPrefix(mustIPPrefix("11.0.0.0/8"))
 			},
-			wantRanges: []netipx.IPRange{
-				netipx.IPRangeFrom(mustIP("10.0.0.0"), mustIP("11.255.255.255")),
+			wantRanges: []IPRange{
+				IPRangeFrom(mustIP("10.0.0.0"), mustIP("11.255.255.255")),
 			},
 			wantPrefixes: pxv("10.0.0.0/7"),
 		},
@@ -70,9 +70,9 @@ func TestIPSet(t *testing.T) {
 				s.AddPrefix(mustIPPrefix("10.0.0.0/8"))
 				s.RemovePrefix(mustIPPrefix("10.1.2.3/32"))
 			},
-			wantRanges: []netipx.IPRange{
-				netipx.IPRangeFrom(mustIP("10.0.0.0"), mustIP("10.1.2.2")),
-				netipx.IPRangeFrom(mustIP("10.1.2.4"), mustIP("10.255.255.255")),
+			wantRanges: []IPRange{
+				IPRangeFrom(mustIP("10.0.0.0"), mustIP("10.1.2.2")),
+				IPRangeFrom(mustIP("10.1.2.4"), mustIP("10.255.255.255")),
 			},
 			wantPrefixes: pxv(
 				"10.0.0.0/16",
@@ -108,9 +108,9 @@ func TestIPSet(t *testing.T) {
 				s.RemovePrefix(mustIPPrefix("10.1.2.3/32"))
 				s.RemovePrefix(mustIPPrefix("10.0.0.0/16"))
 			},
-			wantRanges: []netipx.IPRange{
-				netipx.IPRangeFrom(mustIP("10.1.0.0"), mustIP("10.1.2.2")),
-				netipx.IPRangeFrom(mustIP("10.1.2.4"), mustIP("10.255.255.255")),
+			wantRanges: []IPRange{
+				IPRangeFrom(mustIP("10.1.0.0"), mustIP("10.1.2.2")),
+				IPRangeFrom(mustIP("10.1.2.4"), mustIP("10.255.255.255")),
 			},
 			wantPrefixes: pxv(
 				"10.1.0.0/23",
@@ -144,8 +144,8 @@ func TestIPSet(t *testing.T) {
 				s.AddPrefix(mustIPPrefix("10.0.0.0/8"))
 				s.AddPrefix(mustIPPrefix("10.0.0.0/8"))
 			},
-			wantRanges: []netipx.IPRange{
-				netipx.IPRangeFrom(mustIP("10.0.0.0"), mustIP("10.255.255.255")),
+			wantRanges: []IPRange{
+				IPRangeFrom(mustIP("10.0.0.0"), mustIP("10.255.255.255")),
 			},
 		},
 		{
@@ -154,8 +154,8 @@ func TestIPSet(t *testing.T) {
 				s.AddPrefix(mustIPPrefix("10.0.0.0/8"))
 				s.AddPrefix(mustIPPrefix("10.0.0.0/16"))
 			},
-			wantRanges: []netipx.IPRange{
-				netipx.IPRangeFrom(mustIP("10.0.0.0"), mustIP("10.255.255.255")),
+			wantRanges: []IPRange{
+				IPRangeFrom(mustIP("10.0.0.0"), mustIP("10.255.255.255")),
 			},
 		},
 		{
@@ -165,8 +165,8 @@ func TestIPSet(t *testing.T) {
 				s.RemovePrefix(mustIPPrefix("10.1.2.3/32"))
 				s.AddPrefix(mustIPPrefix("10.1.0.0/16")) // undoes prior line
 			},
-			wantRanges: []netipx.IPRange{
-				netipx.IPRangeFrom(mustIP("10.0.0.0"), mustIP("10.255.255.255")),
+			wantRanges: []IPRange{
+				IPRangeFrom(mustIP("10.0.0.0"), mustIP("10.255.255.255")),
 			},
 		},
 		{
@@ -175,38 +175,38 @@ func TestIPSet(t *testing.T) {
 				s.RemovePrefix(mustIPPrefix("1.2.3.4/32")) // no-op
 				s.AddPrefix(mustIPPrefix("1.2.3.4/32"))
 			},
-			wantRanges: []netipx.IPRange{
-				netipx.IPRangeFrom(mustIP("1.2.3.4"), mustIP("1.2.3.4")),
+			wantRanges: []IPRange{
+				IPRangeFrom(mustIP("1.2.3.4"), mustIP("1.2.3.4")),
 			},
 		},
 		{
 			name: "remove_end_on_add_start",
 			f: func(s *IPSetBuilder) {
-				s.AddRange(netipx.IPRangeFrom(mustIP("0.0.0.38"), mustIP("0.0.0.177")))
-				s.RemoveRange(netipx.IPRangeFrom(mustIP("0.0.0.18"), mustIP("0.0.0.38")))
+				s.AddRange(IPRangeFrom(mustIP("0.0.0.38"), mustIP("0.0.0.177")))
+				s.RemoveRange(IPRangeFrom(mustIP("0.0.0.18"), mustIP("0.0.0.38")))
 			},
-			wantRanges: []netipx.IPRange{
-				netipx.IPRangeFrom(mustIP("0.0.0.39"), mustIP("0.0.0.177")),
+			wantRanges: []IPRange{
+				IPRangeFrom(mustIP("0.0.0.39"), mustIP("0.0.0.177")),
 			},
 		},
 		{
 			name: "fuzz_fail_2",
 			f: func(s *IPSetBuilder) {
-				s.AddRange(netipx.IPRangeFrom(mustIP("0.0.0.143"), mustIP("0.0.0.185")))
-				s.AddRange(netipx.IPRangeFrom(mustIP("0.0.0.84"), mustIP("0.0.0.174")))
-				s.AddRange(netipx.IPRangeFrom(mustIP("0.0.0.51"), mustIP("0.0.0.61")))
-				s.RemoveRange(netipx.IPRangeFrom(mustIP("0.0.0.66"), mustIP("0.0.0.146")))
-				s.AddRange(netipx.IPRangeFrom(mustIP("0.0.0.22"), mustIP("0.0.0.207")))
-				s.RemoveRange(netipx.IPRangeFrom(mustIP("0.0.0.198"), mustIP("0.0.0.203")))
-				s.RemoveRange(netipx.IPRangeFrom(mustIP("0.0.0.23"), mustIP("0.0.0.69")))
-				s.AddRange(netipx.IPRangeFrom(mustIP("0.0.0.64"), mustIP("0.0.0.105")))
-				s.AddRange(netipx.IPRangeFrom(mustIP("0.0.0.151"), mustIP("0.0.0.203")))
-				s.AddRange(netipx.IPRangeFrom(mustIP("0.0.0.138"), mustIP("0.0.0.160")))
-				s.RemoveRange(netipx.IPRangeFrom(mustIP("0.0.0.64"), mustIP("0.0.0.161")))
+				s.AddRange(IPRangeFrom(mustIP("0.0.0.143"), mustIP("0.0.0.185")))
+				s.AddRange(IPRangeFrom(mustIP("0.0.0.84"), mustIP("0.0.0.174")))
+				s.AddRange(IPRangeFrom(mustIP("0.0.0.51"), mustIP("0.0.0.61")))
+				s.RemoveRange(IPRangeFrom(mustIP("0.0.0.66"), mustIP("0.0.0.146")))
+				s.AddRange(IPRangeFrom(mustIP("0.0.0.22"), mustIP("0.0.0.207")))
+				s.RemoveRange(IPRangeFrom(mustIP("0.0.0.198"), mustIP("0.0.0.203")))
+				s.RemoveRange(IPRangeFrom(mustIP("0.0.0.23"), mustIP("0.0.0.69")))
+				s.AddRange(IPRangeFrom(mustIP("0.0.0.64"), mustIP("0.0.0.105")))
+				s.AddRange(IPRangeFrom(mustIP("0.0.0.151"), mustIP("0.0.0.203")))
+				s.AddRange(IPRangeFrom(mustIP("0.0.0.138"), mustIP("0.0.0.160")))
+				s.RemoveRange(IPRangeFrom(mustIP("0.0.0.64"), mustIP("0.0.0.161")))
 			},
-			wantRanges: []netipx.IPRange{
-				netipx.IPRangeFrom(mustIP("0.0.0.22"), mustIP("0.0.0.22")),
-				netipx.IPRangeFrom(mustIP("0.0.0.162"), mustIP("0.0.0.207")),
+			wantRanges: []IPRange{
+				IPRangeFrom(mustIP("0.0.0.22"), mustIP("0.0.0.22")),
+				IPRangeFrom(mustIP("0.0.0.162"), mustIP("0.0.0.207")),
 			},
 			wantContains: map[string]bool{
 				"0.0.0.22": true,
@@ -223,9 +223,9 @@ func TestIPSet(t *testing.T) {
 				s.Remove(mustIP("10.0.0.4"))
 				s.Add(mustIP("10.0.0.255"))
 			},
-			wantRanges: []netipx.IPRange{
-				netipx.IPRangeFrom(mustIP("10.0.0.0"), mustIP("10.0.0.3")),
-				netipx.IPRangeFrom(mustIP("10.0.0.255"), mustIP("10.0.0.255")),
+			wantRanges: []IPRange{
+				IPRangeFrom(mustIP("10.0.0.0"), mustIP("10.0.0.3")),
+				IPRangeFrom(mustIP("10.0.0.255"), mustIP("10.0.0.255")),
 			},
 			wantPrefixes: pxv("10.0.0.0/30", "10.0.0.255/32"),
 		},
@@ -240,8 +240,8 @@ func TestIPSet(t *testing.T) {
 				s.Add(mustIP("10.0.0.4"))
 				s.Remove(mustIP("10.0.0.4"))
 			},
-			wantRanges: []netipx.IPRange{
-				netipx.IPRangeFrom(mustIP("10.0.0.0"), mustIP("10.0.0.3")),
+			wantRanges: []IPRange{
+				IPRangeFrom(mustIP("10.0.0.0"), mustIP("10.0.0.3")),
 			},
 			wantPrefixes: pxv("10.0.0.0/30"),
 		},
@@ -250,9 +250,9 @@ func TestIPSet(t *testing.T) {
 			f: func(s *IPSetBuilder) {
 				s.Complement()
 			},
-			wantRanges: []netipx.IPRange{
-				netipx.IPRangeFrom(mustIP("0.0.0.0"), mustIP("255.255.255.255")),
-				netipx.IPRangeFrom(mustIP("::"), mustIP("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")),
+			wantRanges: []IPRange{
+				IPRangeFrom(mustIP("0.0.0.0"), mustIP("255.255.255.255")),
+				IPRangeFrom(mustIP("::"), mustIP("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")),
 			},
 			wantPrefixes: pxv("0.0.0.0/0", "::/0"),
 		},
@@ -263,62 +263,62 @@ func TestIPSet(t *testing.T) {
 				s.AddPrefix(mustIPPrefix("::/0"))
 				s.Complement()
 			},
-			wantRanges:   []netipx.IPRange{},
+			wantRanges:   []IPRange{},
 			wantPrefixes: pxv(),
 		},
 		{
 			name: "invert_partial",
 			f: func(s *IPSetBuilder) {
-				s.AddRange(netipx.IPRangeFrom(mustIP("1.1.1.1"), mustIP("2.2.2.2")))
+				s.AddRange(IPRangeFrom(mustIP("1.1.1.1"), mustIP("2.2.2.2")))
 				s.Add(mustIP("3.3.3.3"))
 				s.AddPrefix(mustIPPrefix("4.4.4.0/24"))
 				s.Add(mustIP("1::1"))
 				s.Complement()
 			},
-			wantRanges: []netipx.IPRange{
-				netipx.IPRangeFrom(mustIP("0.0.0.0"), mustIP("1.1.1.0")),
-				netipx.IPRangeFrom(mustIP("2.2.2.3"), mustIP("3.3.3.2")),
-				netipx.IPRangeFrom(mustIP("3.3.3.4"), mustIP("4.4.3.255")),
-				netipx.IPRangeFrom(mustIP("4.4.5.0"), mustIP("255.255.255.255")),
-				netipx.IPRangeFrom(mustIP("::"), mustIP("1::")),
-				netipx.IPRangeFrom(mustIP("1::2"), mustIP("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")),
+			wantRanges: []IPRange{
+				IPRangeFrom(mustIP("0.0.0.0"), mustIP("1.1.1.0")),
+				IPRangeFrom(mustIP("2.2.2.3"), mustIP("3.3.3.2")),
+				IPRangeFrom(mustIP("3.3.3.4"), mustIP("4.4.3.255")),
+				IPRangeFrom(mustIP("4.4.5.0"), mustIP("255.255.255.255")),
+				IPRangeFrom(mustIP("::"), mustIP("1::")),
+				IPRangeFrom(mustIP("1::2"), mustIP("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")),
 			},
 		},
 		{
 			name: "intersect",
 			f: func(s *IPSetBuilder) {
 				var t IPSetBuilder
-				t.AddRange(netipx.IPRangeFrom(mustIP("2.2.2.2"), mustIP("3.3.3.3")))
+				t.AddRange(IPRangeFrom(mustIP("2.2.2.2"), mustIP("3.3.3.3")))
 
-				s.AddRange(netipx.IPRangeFrom(mustIP("1.1.1.1"), mustIP("4.4.4.4")))
+				s.AddRange(IPRangeFrom(mustIP("1.1.1.1"), mustIP("4.4.4.4")))
 				s.Intersect(buildIPSet(&t))
 			},
-			wantRanges: []netipx.IPRange{
-				netipx.IPRangeFrom(mustIP("2.2.2.2"), mustIP("3.3.3.3")),
+			wantRanges: []IPRange{
+				IPRangeFrom(mustIP("2.2.2.2"), mustIP("3.3.3.3")),
 			},
 		},
 		{
 			name: "intersect_disjoint",
 			f: func(s *IPSetBuilder) {
 				var t IPSetBuilder
-				t.AddRange(netipx.IPRangeFrom(mustIP("1.1.1.1"), mustIP("2.2.2.2")))
+				t.AddRange(IPRangeFrom(mustIP("1.1.1.1"), mustIP("2.2.2.2")))
 
-				s.AddRange(netipx.IPRangeFrom(mustIP("3.3.3.3"), mustIP("4.4.4.4")))
+				s.AddRange(IPRangeFrom(mustIP("3.3.3.3"), mustIP("4.4.4.4")))
 				s.Intersect(buildIPSet(&t))
 			},
-			wantRanges: []netipx.IPRange{},
+			wantRanges: []IPRange{},
 		},
 		{
 			name: "intersect_partial",
 			f: func(s *IPSetBuilder) {
 				var t IPSetBuilder
-				t.AddRange(netipx.IPRangeFrom(mustIP("1.1.1.1"), mustIP("3.3.3.3")))
+				t.AddRange(IPRangeFrom(mustIP("1.1.1.1"), mustIP("3.3.3.3")))
 
-				s.AddRange(netipx.IPRangeFrom(mustIP("2.2.2.2"), mustIP("4.4.4.4")))
+				s.AddRange(IPRangeFrom(mustIP("2.2.2.2"), mustIP("4.4.4.4")))
 				s.Intersect(buildIPSet(&t))
 			},
-			wantRanges: []netipx.IPRange{
-				netipx.IPRangeFrom(mustIP("2.2.2.2"), mustIP("3.3.3.3")),
+			wantRanges: []IPRange{
+				IPRangeFrom(mustIP("2.2.2.2"), mustIP("3.3.3.3")),
 			},
 		},
 	}
@@ -331,7 +331,7 @@ func TestIPSet(t *testing.T) {
 			t.Run("ranges", func(t *testing.T) {
 				for _, v := range got {
 					if !v.IsValid() {
-						t.Errorf("invalid netipx.IPRange in result: %s -> %s", v.From(), v.To())
+						t.Errorf("invalid IPRange in result: %s -> %s", v.From(), v.To())
 					}
 				}
 				if reflect.DeepEqual(got, tt.wantRanges) {
@@ -432,7 +432,7 @@ func TestIPSetRemoveFreePrefix(t *testing.T) {
 func mustIPSet(ranges ...string) *IPSet {
 	var ret IPSetBuilder
 	for _, r := range ranges {
-		ipr, err := netipx.ParseIPRange(r[1:])
+		ipr, err := ParseIPRange(r[1:])
 		if err != nil {
 			panic(err)
 		}
@@ -589,11 +589,11 @@ func newRandomIPSet() (steps []string, s *IPSet, wantContains [256]bool) {
 		switch op {
 		case 0:
 			steps = append(steps, fmt.Sprintf("add 0.0.0.%d-0.0.0.%d", ip1, ip2))
-			b.AddRange(netipx.IPRangeFrom(IPv4(0, 0, 0, ip1), IPv4(0, 0, 0, ip2)))
+			b.AddRange(IPRangeFrom(IPv4(0, 0, 0, ip1), IPv4(0, 0, 0, ip2)))
 			v = true
 		case 1:
 			steps = append(steps, fmt.Sprintf("remove 0.0.0.%d-0.0.0.%d", ip1, ip2))
-			b.RemoveRange(netipx.IPRangeFrom(IPv4(0, 0, 0, ip1), IPv4(0, 0, 0, ip2)))
+			b.RemoveRange(IPRangeFrom(IPv4(0, 0, 0, ip1), IPv4(0, 0, 0, ip2)))
 		}
 		for i := ip1; i <= ip2; i++ {
 			wantContains[i] = v
@@ -621,9 +621,9 @@ func TestIPSetRanges(t *testing.T) {
 	for pat := 0; pat <= upper; pat++ {
 		var build IPSetBuilder
 		var from, to netip.Addr
-		ranges := make([]netipx.IPRange, 0)
+		ranges := make([]IPRange, 0)
 		flush := func() {
-			r := netipx.IPRangeFrom(from, to)
+			r := IPRangeFrom(from, to)
 			build.AddRange(r)
 			ranges = append(ranges, r)
 			from, to = netip.Addr{}, netip.Addr{}
@@ -660,14 +660,14 @@ func TestIPSetRangesStress(t *testing.T) {
 		n = 500
 	}
 	const numIPs = 1 << 16 // we test lower 16 bits only
-	randRange := func() (a, b int, r netipx.IPRange) {
+	randRange := func() (a, b int, r IPRange) {
 		a, b = rand.Intn(numIPs), rand.Intn(numIPs)
 		if a > b {
 			a, b = b, a
 		}
 		from := IPv4(0, 0, uint8(a>>8), uint8(a))
 		to := IPv4(0, 0, uint8(b>>8), uint8(b))
-		return a, b, netipx.IPRangeFrom(from, to)
+		return a, b, IPRangeFrom(from, to)
 	}
 	for i := 0; i < n; i++ {
 		var build IPSetBuilder
@@ -756,7 +756,7 @@ func ExampleIPSet() {
 	b.AddPrefix(netip.MustParsePrefix("10.0.0.0/8"))
 	b.RemovePrefix(netip.MustParsePrefix("10.0.0.0/16"))
 
-	b.AddRange(netipx.IPRangeFrom(
+	b.AddRange(IPRangeFrom(
 		netip.MustParseAddr("fed0::0400"),
 		netip.MustParseAddr("fed0::04ff"),
 	))

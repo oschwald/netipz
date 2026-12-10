@@ -5,8 +5,6 @@ import (
 	"net/netip"
 	"slices"
 
-	"go4.org/netipx"
-
 	"github.com/oschwald/netipz/internal/layout"
 )
 
@@ -21,17 +19,17 @@ type IPSet struct {
 
 // Ranges returns the set as a sorted list of ranges, IPv4 first. No two
 // ranges overlap or touch, so no shorter list exists.
-func (s *IPSet) Ranges() []netipx.IPRange {
+func (s *IPSet) Ranges() []IPRange {
 	b4, b6 := s.v4.Bounds(), s.v6.Bounds()
-	out := make([]netipx.IPRange, 0, (len(b4)+1)/2+(len(b6)+1)/2)
+	out := make([]IPRange, 0, (len(b4)+1)/2+(len(b6)+1)/2)
 
 	for i := 0; i+1 < len(b4); i += 2 {
-		out = append(out, netipx.IPRangeFrom(layout.Addr4(b4[i]), layout.Addr4(b4[i+1]-1)))
+		out = append(out, IPRange{from: layout.Addr4(b4[i]), to: layout.Addr4(b4[i+1] - 1)})
 	}
 	// A boundary with no end boundary starts a range that ends at the
 	// highest address.
 	if len(b4)&1 == 1 {
-		out = append(out, netipx.IPRangeFrom(layout.Addr4(b4[len(b4)-1]), layout.Addr4(math.MaxUint32)))
+		out = append(out, IPRange{from: layout.Addr4(b4[len(b4)-1]), to: layout.Addr4(math.MaxUint32)})
 	}
 
 	for pairs := b6[:len(b6)&^1]; len(pairs) > 0; {
@@ -39,13 +37,13 @@ func (s *IPSet) Ranges() []netipx.IPRange {
 		var addrs [layout.SpanChunk]netip.Addr
 		layout.SpanAddrs6(&addrs, pairs[:n])
 		for i := 0; i < n; i += 2 {
-			out = append(out, netipx.IPRangeFrom(addrs[i], addrs[i+1]))
+			out = append(out, IPRange{from: addrs[i], to: addrs[i+1]})
 		}
 		pairs = pairs[n:]
 	}
 	if len(b6)&1 == 1 {
 		highest := layout.U128{Hi: math.MaxUint64, Lo: math.MaxUint64}
-		out = append(out, netipx.IPRangeFrom(layout.Addr6(b6[len(b6)-1]), layout.Addr6(highest)))
+		out = append(out, IPRange{from: layout.Addr6(b6[len(b6)-1]), to: layout.Addr6(highest)})
 	}
 	return out
 }
@@ -79,11 +77,11 @@ func (s *IPSet) Contains(ip netip.Addr) bool {
 
 // ContainsRange reports whether every address of r is in s. It reports false
 // if r is not valid.
-func (s *IPSet) ContainsRange(r netipx.IPRange) bool {
+func (s *IPSet) ContainsRange(r IPRange) bool {
 	if !r.IsValid() {
 		return false
 	}
-	if r.From().Is4() {
+	if r.from.Is4() {
 		sp := span4(r)
 		return layout.ContainsSpan4(s.v4.Bounds(), sp.From, sp.To)
 	}
@@ -93,7 +91,7 @@ func (s *IPSet) ContainsRange(r netipx.IPRange) bool {
 
 // ContainsPrefix reports whether every address of p is in s.
 func (s *IPSet) ContainsPrefix(p netip.Prefix) bool {
-	return s.ContainsRange(netipx.RangeOfPrefix(p))
+	return s.ContainsRange(RangeOfPrefix(p))
 }
 
 // Overlaps reports whether s and b share an address.
@@ -108,11 +106,11 @@ func (s *IPSet) Overlaps(b *IPSet) bool {
 }
 
 // OverlapsRange reports whether at least one address of r is in s.
-func (s *IPSet) OverlapsRange(r netipx.IPRange) bool {
+func (s *IPSet) OverlapsRange(r IPRange) bool {
 	if !r.IsValid() {
 		return false
 	}
-	if r.From().Is4() {
+	if r.from.Is4() {
 		sp := span4(r)
 		return layout.OverlapsSpan4(s.v4.Bounds(), sp.From, sp.To)
 	}
@@ -122,7 +120,7 @@ func (s *IPSet) OverlapsRange(r netipx.IPRange) bool {
 
 // OverlapsPrefix reports whether at least one address of p is in s.
 func (s *IPSet) OverlapsPrefix(p netip.Prefix) bool {
-	return s.OverlapsRange(netipx.RangeOfPrefix(p))
+	return s.OverlapsRange(RangeOfPrefix(p))
 }
 
 // RemoveFreePrefix takes a prefix of length bitLen out of s. It returns the
@@ -130,6 +128,11 @@ func (s *IPSet) OverlapsPrefix(p netip.Prefix) bool {
 //
 // ok is false if no prefix of that length fits in s. newSet is s in that
 // case.
+//
+// If bitLen is above the address length of the block that the method
+// picks, ok is true, p is not valid and newSet is a copy of s. netipx
+// returns the same values, so a loop must also stop when p.IsValid is
+// false.
 func (s *IPSet) RemoveFreePrefix(bitLen uint8) (p netip.Prefix, newSet *IPSet, ok bool) {
 	// Cut the new prefix from the smallest block that has room for it. If
 	// several blocks have that size, use the lowest. netipx makes the same
