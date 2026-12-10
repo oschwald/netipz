@@ -163,17 +163,22 @@ func (b *IPSetBuilder) changeAddr(ip netip.Addr, remove bool) {
 
 // pend adds r to the pending ranges. r must be valid.
 func (b *IPSetBuilder) pend(r netipx.IPRange, remove bool) {
+	if r.From().Is4() {
+		b.pendSpans([]layout.Span[uint32]{span4(r)}, nil, remove)
+	} else {
+		b.pendSpans(nil, []layout.Span[layout.U128]{span6(r)}, remove)
+	}
+}
+
+func (b *IPSetBuilder) pendSpans(v4 []layout.Span[uint32], v6 []layout.Span[layout.U128], remove bool) {
 	// The order of an add and a remove matters, so the pending ranges of
 	// the other kind go first.
 	if remove != b.pendingRemove {
 		b.flush()
 		b.pendingRemove = remove
 	}
-	if r.From().Is4() {
-		b.pending4 = append(b.pending4, span4(r))
-	} else {
-		b.pending6 = append(b.pending6, span6(r))
-	}
+	b.pending4 = append(b.pending4, v4...)
+	b.pending6 = append(b.pending6, v6...)
 }
 
 // changePrefix is changeAddr for every address of p.
@@ -197,10 +202,28 @@ func (b *IPSetBuilder) changeRange(r netipx.IPRange, remove bool) {
 }
 
 func (b *IPSetBuilder) merge(set *IPSet, op layout.Op) {
+	b4, b6 := set.v4.Bounds(), set.v6.Bounds()
+	// An empty set changes nothing, so it must not flush the pending
+	// ranges of the other kind.
+	if op != layout.Intersect && len(b4)+len(b6) == 0 {
+		return
+	}
+	// A merge reads the whole set of the builder. For a set that is much
+	// smaller than that, keep its ranges with the pending ranges, so that
+	// a loop over many small sets costs one merge and not one for each.
+	// The division keeps a large count from overflowing a 32-bit int.
+	if op != layout.Intersect && len(b4)+len(b6) <= (len(b.v4)+len(b.v6))/smallSetFactor {
+		b.pendSpans(layout.Spans4(b4), layout.Spans6(b6), op == layout.Subtract)
+		return
+	}
 	b.flush()
-	b.v4 = apply4(b.v4, set.v4.Bounds(), op)
-	b.v6 = apply6(b.v6, set.v6.Bounds(), op)
+	b.v4 = apply4(b.v4, b4, op)
+	b.v6 = apply6(b.v6, b6, op)
 }
+
+// smallSetFactor sets which sets the builder merges later. A set must be
+// this many times smaller than the set of the builder.
+const smallSetFactor = 16
 
 // apply4 returns a op b. It does not run a merge if one side is empty.
 func apply4(a, b []uint32, op layout.Op) []uint32 {

@@ -1,6 +1,7 @@
 package ipset
 
 import (
+	"math/rand/v2"
 	"net/netip"
 	"reflect"
 	"runtime/debug"
@@ -247,6 +248,21 @@ func TestCloneFromManyGoroutines(t *testing.T) {
 	}
 }
 
+// An empty set changes nothing, so it must not make the builder merge the
+// ranges that wait for a later merge.
+func TestEmptySetDoesNotFlush(t *testing.T) {
+	var b IPSetBuilder
+	b.AddPrefix(pfx("10.0.0.0/8"))
+	build(t, &b)
+	b.Add(addr("192.0.2.1"))
+	b.RemoveSet(new(IPSet))
+	b.AddSet(new(IPSet))
+	if len(b.pending4) != 1 || b.pendingRemove {
+		t.Errorf("the builder has %d pending ranges, remove = %v", len(b.pending4), b.pendingRemove)
+	}
+	wantRanges(t, build(t, &b), "10.0.0.0-10.255.255.255", "192.0.2.1-192.0.2.1")
+}
+
 // A build must not leave its pending ranges allocated in a builder that
 // stays alive.
 func TestBuilderDropsPendingBuffers(t *testing.T) {
@@ -473,5 +489,71 @@ func TestRemoveFreePrefixLengthOutOfRange(t *testing.T) {
 	// A caller can write to the new set, so it must not be s.
 	if rest == s {
 		t.Error("the new set is the receiver, want a copy")
+	}
+}
+
+// The builder merges a large set at once and keeps the ranges of a small
+// set for later. This test mixes both kinds with single adds and removes
+// and checks the result against netipx.
+func TestSetOpsOfMixedSizesMatchNetipx(t *testing.T) {
+	rng := rand.New(rand.NewPCG(11, 12))
+	randomRange := func() netipx.IPRange {
+		from := rng.Uint32N(1 << 20)
+		to := from + rng.Uint32N(64)
+		if rng.IntN(4) == 0 {
+			return netipx.IPRangeFrom(
+				netip.AddrFrom16([16]byte{0: 0xfd, 13: byte(from >> 16), 14: byte(from >> 8), 15: byte(from)}),
+				netip.AddrFrom16([16]byte{0: 0xfd, 13: byte(to >> 16), 14: byte(to >> 8), 15: byte(to)}),
+			)
+		}
+		return netipx.IPRangeFrom(
+			netip.AddrFrom4([4]byte{10, byte(from >> 16), byte(from >> 8), byte(from)}),
+			netip.AddrFrom4([4]byte{10, byte(to >> 16), byte(to >> 8), byte(to)}),
+		)
+	}
+	sets := func(n int) (*IPSet, *netipx.IPSet) {
+		var ours IPSetBuilder
+		var ref netipx.IPSetBuilder
+		for range n {
+			r := randomRange()
+			ours.AddRange(r)
+			ref.AddRange(r)
+		}
+		got, _ := ours.IPSet()
+		want, _ := ref.IPSet()
+		return got, want
+	}
+
+	var ours IPSetBuilder
+	var ref netipx.IPSetBuilder
+	for step := range 400 {
+		size := 1 + rng.IntN(3)
+		if rng.IntN(10) == 0 {
+			size = 500
+		}
+		got, want := sets(size)
+		r := randomRange()
+		switch rng.IntN(5) {
+		case 0, 1:
+			ours.AddSet(got)
+			ref.AddSet(want)
+		case 2:
+			ours.RemoveSet(got)
+			ref.RemoveSet(want)
+		case 3:
+			ours.AddRange(r)
+			ref.AddRange(r)
+		case 4:
+			ours.RemoveRange(r)
+			ref.RemoveRange(r)
+		}
+		if step%50 != 49 {
+			continue
+		}
+		g, _ := ours.IPSet()
+		w, _ := ref.IPSet()
+		if !slices.Equal(g.Ranges(), w.Ranges()) {
+			t.Fatalf("step %d: the ranges differ from netipx", step)
+		}
 	}
 }
