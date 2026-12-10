@@ -1,6 +1,7 @@
 package netipz
 
 import (
+	"encoding/binary"
 	"math"
 	"net/netip"
 	"slices"
@@ -17,33 +18,54 @@ type IPSet struct {
 	v6 layout.Jump6
 }
 
+// rangesChunk is the count of IPv6 keys that Ranges converts in one step.
+const rangesChunk = 32
+
 // Ranges returns the set as a sorted list of ranges, IPv4 first. No two
 // ranges overlap or touch, so no shorter list exists.
 func (s *IPSet) Ranges() []IPRange {
 	b4, b6 := s.v4.Bounds(), s.v6.Bounds()
-	out := make([]IPRange, 0, (len(b4)+1)/2+(len(b6)+1)/2)
+	n4 := (len(b4) + 1) / 2
+	out := make([]IPRange, n4+(len(b6)+1)/2)
 
-	for i := 0; i+1 < len(b4); i += 2 {
-		out = append(out, IPRange{from: layout.Addr4(b4[i]), to: layout.Addr4(b4[i+1] - 1)})
+	// Each address goes straight to its place in out. A range that is
+	// made first and then copied to out costs a store-forwarding stall.
+	for i := range len(b4) / 2 {
+		out[i].from = layout.Addr4(b4[2*i])
+		out[i].to = layout.Addr4(b4[2*i+1] - 1)
 	}
 	// A boundary with no end boundary starts a range that ends at the
 	// highest address.
 	if len(b4)&1 == 1 {
-		out = append(out, IPRange{from: layout.Addr4(b4[len(b4)-1]), to: layout.Addr4(math.MaxUint32)})
+		out[n4-1].from = layout.Addr4(b4[len(b4)-1])
+		out[n4-1].to = layout.Addr4(math.MaxUint32)
 	}
 
+	out6 := out[n4:]
 	for pairs := b6[:len(b6)&^1]; len(pairs) > 0; {
-		n := min(len(pairs), layout.SpanChunk)
-		var addrs [layout.SpanChunk]netip.Addr
-		layout.SpanAddrs6(&addrs, pairs[:n])
-		for i := 0; i < n; i += 2 {
-			out = append(out, IPRange{from: addrs[i], to: addrs[i+1]})
+		n := min(len(pairs), rangesChunk)
+		var buf [rangesChunk][16]byte
+		for i, k := range pairs[:n] {
+			// An odd index is the first key after a range.
+			if i&1 == 1 {
+				if k.Lo == 0 {
+					k.Hi--
+				}
+				k.Lo--
+			}
+			binary.BigEndian.PutUint64(buf[i][:8], k.Hi)
+			binary.BigEndian.PutUint64(buf[i][8:], k.Lo)
 		}
-		pairs = pairs[n:]
+		for i := range n / 2 {
+			out6[i].from = netip.AddrFrom16(buf[2*i])
+			out6[i].to = netip.AddrFrom16(buf[2*i+1])
+		}
+		pairs, out6 = pairs[n:], out6[n/2:]
 	}
 	if len(b6)&1 == 1 {
 		highest := layout.U128{Hi: math.MaxUint64, Lo: math.MaxUint64}
-		out = append(out, IPRange{from: layout.Addr6(b6[len(b6)-1]), to: layout.Addr6(highest)})
+		out6[0].from = layout.Addr6(b6[len(b6)-1])
+		out6[0].to = layout.Addr6(highest)
 	}
 	return out
 }
@@ -51,10 +73,15 @@ func (s *IPSet) Ranges() []IPRange {
 // Prefixes returns the set as a sorted list of prefixes, IPv4 first. No
 // shorter list of prefixes covers exactly the set.
 func (s *IPSet) Prefixes() []netip.Prefix {
-	ranges := s.Ranges()
-	out := make([]netip.Prefix, 0, len(ranges))
-	for _, r := range ranges {
-		out = r.AppendPrefixes(out)
+	b4, b6 := s.v4.Bounds(), s.v6.Bounds()
+	out := make([]netip.Prefix, 0, (len(b4)+1)/2+(len(b6)+1)/2)
+	for i := 0; i < len(b4); i += 2 {
+		from, to := span4At(b4, i)
+		out = appendPrefixes(out, from, to, true)
+	}
+	for i := 0; i < len(b6); i += 2 {
+		from, to := span6At(b6, i)
+		out = appendPrefixes(out, from, to, false)
 	}
 	return out
 }
@@ -137,20 +164,38 @@ func (s *IPSet) RemoveFreePrefix(bitLen uint8) (p netip.Prefix, newSet *IPSet, o
 	// Cut the new prefix from the smallest block that has room for it. If
 	// several blocks have that size, use the lowest. netipx makes the same
 	// choice, and callers can depend on it.
-	var block netip.Addr
-	blockBits := -1
-	for _, candidate := range s.Prefixes() {
-		if candidate.Bits() <= int(bitLen) && candidate.Bits() > blockBits {
-			block, blockBits = candidate.Addr(), candidate.Bits()
+	var block layout.U128
+	blockIs4, bestBits := false, -1
+	// consider looks at each prefix that covers the keys from next to end.
+	consider := func(next, end layout.U128, is4 bool, addrBits int) {
+		for {
+			hostBits := blockBits(next, end)
+			if bits := addrBits - hostBits; bits <= int(bitLen) && bits > bestBits {
+				block, blockIs4, bestBits = next, is4, bits
+			}
+			last := or128(next, lowBits(hostBits))
+			if last == end {
+				return
+			}
+			next = add128(last, layout.U128{Lo: 1})
 		}
 	}
-	if blockBits < 0 {
+	b4, b6 := s.v4.Bounds(), s.v6.Bounds()
+	for i := 0; i < len(b4); i += 2 {
+		from, to := span4At(b4, i)
+		consider(from, to, true, 32)
+	}
+	for i := 0; i < len(b6); i += 2 {
+		from, to := span6At(b6, i)
+		consider(from, to, false, 128)
+	}
+	if bestBits < 0 {
 		return p, s, false
 	}
 
 	// A bitLen above the length of the address gives a prefix that is not
 	// valid. No address leaves the set then. netipx does the same.
-	p = netip.PrefixFrom(block, int(bitLen))
+	p = netip.PrefixFrom(keyPrefix(block, 0, blockIs4).Addr(), int(bitLen))
 	if !p.IsValid() {
 		// netipx returns a new set here, and a caller can write to it.
 		same := *s
@@ -183,4 +228,22 @@ func (s *IPSet) without(p netip.Prefix) *IPSet {
 
 func newIPSet(v4 []uint32, v6 []layout.U128) *IPSet {
 	return &IPSet{v4: *layout.NewJump4(v4), v6: *layout.NewJump6(v6)}
+}
+
+// span4At returns the first and the last key of the range that starts at
+// b[i]. The keys are in the low 32 bits.
+func span4At(b []uint32, i int) (from, to layout.U128) {
+	last := uint32(math.MaxUint32)
+	if i+1 < len(b) {
+		last = b[i+1] - 1
+	}
+	return layout.U128{Lo: uint64(b[i])}, layout.U128{Lo: uint64(last)}
+}
+
+// span6At is span4At for IPv6 keys.
+func span6At(b []layout.U128, i int) (from, to layout.U128) {
+	if i+1 == len(b) {
+		return b[i], layout.U128{Hi: math.MaxUint64, Lo: math.MaxUint64}
+	}
+	return b[i], sub128(b[i+1], layout.U128{Lo: 1})
 }

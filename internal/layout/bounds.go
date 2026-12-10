@@ -92,27 +92,31 @@ func Contains6(b []U128, x U128) bool { return Rank6(b, x)&1 == 1 }
 // ContainsSpan4 reports whether every key from from to to is in b. from
 // must not be above to.
 func ContainsSpan4(b []uint32, from, to uint32) bool {
+	// b[r] is the first boundary above from. The span is in b if from is
+	// in a range and that range does not end before to.
 	r := Rank4(b, from)
-	return r&1 == 1 && Rank4(b, to) == r
+	return r&1 == 1 && (r == len(b) || to < b[r])
 }
 
 // ContainsSpan6 is ContainsSpan4 for IPv6 keys.
 func ContainsSpan6(b []U128, from, to U128) bool {
 	r := Rank6(b, from)
-	return r&1 == 1 && Rank6(b, to) == r
+	return r&1 == 1 && (r == len(b) || to.Compare(b[r]) < 0)
 }
 
 // OverlapsSpan4 reports whether any key from from to to is in b. from must
 // not be above to.
 func OverlapsSpan4(b []uint32, from, to uint32) bool {
+	// The span overlaps b if from is in a range or a range starts at or
+	// before to.
 	r := Rank4(b, from)
-	return r&1 == 1 || Rank4(b, to) != r
+	return r&1 == 1 || (r < len(b) && b[r] <= to)
 }
 
 // OverlapsSpan6 is OverlapsSpan4 for IPv6 keys.
 func OverlapsSpan6(b []U128, from, to U128) bool {
 	r := Rank6(b, from)
-	return r&1 == 1 || Rank6(b, to) != r
+	return r&1 == 1 || (r < len(b) && to.Compare(b[r]) >= 0)
 }
 
 // Merge4 returns a new boundary array for a op b.

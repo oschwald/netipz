@@ -204,13 +204,14 @@ IPv4 sets with lengths like a routing table. IPv6 gave the same ranking.
 | Intersect, per range | 1M | 271 ns | 20 ns |
 | Subtract, per range | 1M | 173 ns | 25 ns |
 | `Overlaps` with a set that shares no address, per range | 1,000 | 11,355 ns | 17 ns |
-| `ContainsPrefix`, per query | 1M | 3.9 ms | 99 ns |
-| `OverlapsPrefix`, per query | 1M | 7.7 ms | 100 ns |
-| `Ranges`, IPv4, per range | 1,000 | 6.5 ns | 9.0 ns |
-| | 1M | 12.7 ns | 8.5 ns |
-| `Ranges`, IPv6, per range | 1,000 | 5.6 ns | 14.1 ns |
-| | 1M | 17.3 ns | 13.3 ns |
-| `Prefixes`, per range | 1M | 49 ns | 29 ns |
+| `ContainsPrefix`, IPv4, per query | 1M | 3.6 ms | 76 ns |
+| `OverlapsPrefix`, IPv4, per query | 1M | 7.5 ms | 75 ns |
+| `Ranges`, IPv4, per range | 1,000 | 3.3 ns | 4.4 ns |
+| | 1M | 13.8 ns | 6.9 ns |
+| `Ranges`, IPv6, per range | 1,000 | 5.2 ns | 6.8 ns |
+| | 1M | 16.7 ns | 12.1 ns |
+| `Prefixes`, IPv4, per range | 1M | 45 ns | 11 ns |
+| `Prefixes`, IPv6, per range | 1M | 55 ns | 18 ns |
 
 - The first row was 14 times slower than netipx before the builder
   learned to keep the ranges of a small set for one later merge (36 ms and
@@ -218,15 +219,54 @@ IPv4 sets with lengths like a routing table. IPv6 gave the same ranking.
 - netipx scans every range for `ContainsRange`, `OverlapsRange` and the
   prefix forms, and compares every pair of ranges for `Overlaps`. One
   `Overlaps` call on 2 sets of 100,000 ranges took 110 seconds.
-- `Ranges` is slower than netipx below 1M ranges: 1.4 times for IPv4 and
-  2.5 times for IPv6 at 1,000 ranges. netipx stores the ranges and copies
-  them. This package stores integers and makes each address. At 1M ranges
-  the copy is slower than the conversion.
-- `Prefixes` is 1.4 to 2.1 times faster than netipx at every size.
-- `Ranges` for IPv6 took 31 ns per range at first. Two changes made it
-  faster. It now writes the bytes of a chunk of keys first and makes the
-  addresses after that. It also fills each `IPRange` in place, which it
-  could not do while the range type was that of netipx.
+- `Ranges` is about 1.3 times slower than netipx at 1,000 ranges and
+  faster from 100,000 ranges. netipx stores the ranges and copies them.
+  This package stores integers and makes each address.
+- `Ranges` took 16 ns per IPv4 range and 31 ns per IPv6 range at first.
+  It now writes each address straight to its place in the result. A range
+  that is made first and then copied costs a store-forwarding stall. For
+  IPv6 it also writes the bytes of 16 ranges before it reads them back.
+- `Prefixes` and `RemoveFreePrefix` work from the stored integers and do
+  not call `Ranges`. `Prefixes` is 3 to 6 times faster than netipx.
+- `ContainsRange`, `OverlapsRange` and the prefix forms do one search.
+
+### Every function against netipx
+
+`BenchmarkAPI` in `bench/api_test.go` calls every exported function and
+method of both packages with the same input. It has 216 cases and reports
+time and allocations.
+
+```sh
+cd bench
+go test -run '^$' -bench API -benchtime 150ms -count 3
+```
+
+The functions that are not part of `IPSet` have 72 cases. With the best of
+3 runs, none is more than 5% slower than netipx, and none allocates more.
+The largest gains:
+
+| Function | netipx | netipz |
+| --- | ---: | ---: |
+| `AddrNext`, `AddrPrior`, IPv6 | 12.9 ns | 1.5 ns |
+| `RangeOfPrefix`, IPv4 | 16.6 ns | 5.2 ns |
+| `PrefixLastIP`, IPv4 | 6.8 ns | 2.6 ns |
+| `IPRange.Prefix`, IPv4 | 19.3 ns | 6.4 ns |
+| `IPRange.AppendPrefixes`, IPv4, many prefixes | 400 ns | 153 ns |
+| `IPRange.String`, IPv4 | 120 ns, 5 allocations | 42 ns, 3 allocations |
+| `IPRange.IsValid` | 4.2 ns | 3.2 ns |
+
+The conversions from `net.IP` and `net.IPNet`, the parsers and the text
+marshalers take the same time in both packages, because both call the
+same standard library functions.
+
+The `IPSet` and `IPSetBuilder` methods have 144 cases, on sets of 10 and
+1,000 ranges. 6 cases are slower than netipx:
+
+- `Ranges` at both sizes: 1.1 times for IPv4 and 1.5 times for IPv6.
+- `ContainsRange` with a hit in a set of 10 ranges: 1.1 times (11 ns and
+  10 ns for IPv4). netipx finds the range in a scan of 5 entries.
+
+No case allocates more than netipx.
 
 ### One lookup at a time
 

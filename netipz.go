@@ -21,7 +21,6 @@
 package netipz
 
 import (
-	"cmp"
 	"errors"
 	"math"
 	"math/bits"
@@ -278,7 +277,10 @@ func (r IPRange) AppendTo(b []byte) []byte {
 // ParseIPRange takes, and it is empty for the zero IPRange. ParseIPRange
 // does not take the text of a range that is not valid and not zero.
 func (r IPRange) MarshalText() ([]byte, error) {
-	return r.AppendTo([]byte{}), nil
+	// The text goes to the stack first, so the result is one allocation
+	// of the right size.
+	var buf [len("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")]byte
+	return append([]byte{}, r.AppendTo(buf[:0])...), nil
 }
 
 // UnmarshalText implements encoding.TextUnmarshaler. It takes the text
@@ -336,26 +338,8 @@ func (r IPRange) AppendPrefixes(dst []netip.Prefix) []netip.Prefix {
 	if !r.IsValid() {
 		return nil
 	}
-	next, end := r.keys()
-	for {
-		// The next prefix is the largest block that starts at next. The
-		// zero bits at the end of next limit the size, because a block
-		// starts at a multiple of its size. The addresses that are left
-		// limit it too.
-		left := sub128(end, next)
-		sizeBits := 128
-		if left != lowBits(128) {
-			sizeBits = len128(add128(left, layout.U128{Lo: 1})) - 1
-		}
-		sizeBits = min(sizeBits, trailingZeros128(next))
-		dst = append(dst, r.prefix(next, sizeBits))
-
-		last := or128(next, lowBits(sizeBits))
-		if last == end {
-			return dst
-		}
-		next = add128(last, layout.U128{Lo: 1})
-	}
+	from, to := r.keys()
+	return appendPrefixes(dst, from, to, r.from.Is4())
 }
 
 // Prefix returns r as one prefix. ok is false if r is not valid or is not
@@ -372,17 +356,21 @@ func (r IPRange) Prefix() (p netip.Prefix, ok bool) {
 	if from.Hi&host.Hi != 0 || from.Lo&host.Lo != 0 || to.Hi&host.Hi != host.Hi || to.Lo&host.Lo != host.Lo {
 		return netip.Prefix{}, false
 	}
-	return r.prefix(from, hostBits), true
+	return keyPrefix(from, hostBits, r.from.Is4()), true
 }
 
 // ComparePrefix orders prefixes by the length of the address, then by the
 // length of the prefix, then by the address. It returns -1, 0 or 1.
 func ComparePrefix(a, b netip.Prefix) int {
-	if c := cmp.Compare(a.Addr().BitLen(), b.Addr().BitLen()); c != 0 {
-		return c
+	d := a.Addr().BitLen() - b.Addr().BitLen()
+	if d == 0 {
+		d = a.Bits() - b.Bits()
 	}
-	if c := cmp.Compare(a.Bits(), b.Bits()); c != 0 {
-		return c
+	switch {
+	case d < 0:
+		return -1
+	case d > 0:
+		return 1
 	}
 	return a.Addr().Compare(b.Addr())
 }
@@ -403,10 +391,38 @@ func nextOfInvalid(ip netip.Addr) netip.Addr {
 	return netip.AddrFrom16(ip.As16()).Next()
 }
 
-// prefix returns the prefix of the family of r that starts at the key k
-// and has hostBits bits that are not in the prefix.
-func (r IPRange) prefix(k layout.U128, hostBits int) netip.Prefix {
-	if r.from.Is4() {
+// appendPrefixes appends the prefixes that cover exactly the keys from next
+// to end. is4 says that the keys are IPv4 addresses in the low 32 bits.
+func appendPrefixes(dst []netip.Prefix, next, end layout.U128, is4 bool) []netip.Prefix {
+	for {
+		hostBits := blockBits(next, end)
+		dst = append(dst, keyPrefix(next, hostBits, is4))
+		last := or128(next, lowBits(hostBits))
+		if last == end {
+			return dst
+		}
+		next = add128(last, layout.U128{Lo: 1})
+	}
+}
+
+// blockBits returns the count of host bits of the largest prefix that
+// starts at next and holds no key above end.
+func blockBits(next, end layout.U128) int {
+	// The zero bits at the end of next limit the size, because a prefix
+	// starts at a multiple of its size. The keys that are left limit it
+	// too.
+	left := sub128(end, next)
+	sizeBits := 128
+	if left != lowBits(128) {
+		sizeBits = len128(add128(left, layout.U128{Lo: 1})) - 1
+	}
+	return min(sizeBits, trailingZeros128(next))
+}
+
+// keyPrefix returns the prefix that starts at the key k and has hostBits
+// bits that are not in the prefix.
+func keyPrefix(k layout.U128, hostBits int, is4 bool) netip.Prefix {
+	if is4 {
 		return netip.PrefixFrom(layout.Addr4(uint32(k.Lo)), 32-hostBits)
 	}
 	return netip.PrefixFrom(layout.Addr6(k), 128-hostBits)
