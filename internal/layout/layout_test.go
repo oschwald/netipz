@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"net/netip"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -347,6 +348,20 @@ func TestJumpChildrenSpanWords(t *testing.T) {
 	}
 }
 
+// An empty array and no array give the same table, so that two equal sets
+// are also equal for reflect.DeepEqual.
+func TestJumpOfEmptyArray(t *testing.T) {
+	if !reflect.DeepEqual(NewJump4([]uint32{}), NewJump4(nil)) || NewJump4([]uint32{}).Bounds() != nil {
+		t.Error("the IPv4 table keeps an empty array")
+	}
+	if !reflect.DeepEqual(NewJump6([]U128{}), NewJump6(nil)) || NewJump6([]U128{}).Bounds() != nil {
+		t.Error("the IPv6 table keeps an empty array")
+	}
+	if NewJump4(nil).Contains(0) || NewJump6(nil).Contains(U128{}) {
+		t.Error("an empty table contains a key")
+	}
+}
+
 // A merge result can be far shorter than its inputs. It must not keep their
 // capacity.
 func TestResultsHaveNoUnusedCapacity(t *testing.T) {
@@ -388,6 +403,19 @@ func TestMergePanicsOnUnknownOp(t *testing.T) {
 		}
 	}()
 	Merge4([]uint32{1, 2}, []uint32{3, 4}, Op(3))
+}
+
+// A set can be made so that every table has one bucket with almost all
+// keys. The tables must stop nesting, or a lookup walks one table for each
+// few bits of the key.
+func TestJumpDepthLimit(t *testing.T) {
+	b := nestedKeys()
+	if !slices.IsSortedFunc(b, U128.Compare) {
+		t.Fatal("the keys must be sorted")
+	}
+	if got := depth6(NewJump6(b)); got > maxDepth {
+		t.Errorf("the tables nest %d deep, want at most %d", got, maxDepth)
+	}
 }
 
 // testContains4 checks contains against a linear scan for a fixed list of
@@ -472,6 +500,7 @@ func testContains6(t *testing.T, build func(b []U128) (contains func(U128) bool)
 
 	cases := map[string][]U128{
 		"clusters":     FromSpans6(clusters),
+		"nested":       nestedKeys(),
 		"empty":        nil,
 		"all":          {{0, 0}},
 		"one range":    {{0, 10}, {0, 41}},
@@ -526,4 +555,69 @@ func clusterSpans4() []Span[uint32] {
 		}
 	}
 	return clusters
+}
+
+// nestedKeys returns boundaries that make each jump table hold one key
+// alone and all other keys in one bucket. Without a limit, the tables nest
+// until the key has no bits left.
+func nestedKeys() []U128 {
+	const n = 200
+	tableBits := 7
+	var b []U128
+	for i := range uint64(n) {
+		b = append(b, U128{Lo: 2 * i})
+	}
+	for w := 128 - tableBits*17; w <= 128; w += tableBits {
+		k := U128{Lo: ^uint64(0) - 1}
+		switch {
+		case w < 64:
+			k.Lo = 1<<w - 2
+		case w > 64 && w < 128:
+			k.Hi = 1<<(w-64) - 1
+		case w == 128:
+			k.Hi = ^uint64(0)
+		}
+		if w != 64 {
+			b = append(b, k)
+		}
+	}
+	return b
+}
+
+func depth6(j *Jump6) int {
+	deepest := 0
+	for i := range j.children {
+		deepest = max(deepest, depth6(&j.children[i]))
+	}
+	return 1 + deepest
+}
+
+// Rank6 has one search for short arrays and one for long arrays. This test
+// checks both against a count over the whole array, at lengths on each
+// side of the limit.
+func TestRank6BothSearches(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 8))
+	for _, n := range []int{0, 1, 2, 3, 63, 64, branchFreeMax6 - 1, branchFreeMax6, branchFreeMax6 + 1, 3 * branchFreeMax6} {
+		b := make([]U128, n)
+		for i := range b {
+			b[i] = U128{rng.Uint64N(8), rng.Uint64()}
+		}
+		slices.SortFunc(b, U128.Compare)
+		b = slices.Compact(b)
+		probes := []U128{{}, max128}
+		for _, k := range b {
+			probes = append(probes, k, U128{k.Hi, k.Lo + 1}, U128{k.Hi, k.Lo - 1})
+		}
+		for _, x := range probes {
+			want := 0
+			for _, k := range b {
+				if k.Compare(x) <= 0 {
+					want++
+				}
+			}
+			if got := Rank6(b, x); got != want {
+				t.Fatalf("n=%d: Rank6(%v) = %d, want %d", n, x, got, want)
+			}
+		}
+	}
 }

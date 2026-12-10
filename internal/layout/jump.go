@@ -1,6 +1,9 @@
 package layout
 
-import "math/bits"
+import (
+	"math"
+	"math/bits"
+)
 
 // A jump table splits a boundary array into buckets by the top bits of the
 // key. A lookup reads one table entry, then counts the boundaries at or
@@ -36,6 +39,11 @@ const (
 	// its own. A lookup searches a bucket that is longer than the window
 	// with a binary search.
 	maxBucket = 32
+	// maxDepth is the most jump tables that a lookup can walk. A set can
+	// be made so that every table puts almost all of its boundaries in
+	// one bucket. With no limit such a set had a table for each few bits
+	// of the key, and a lookup in it was slower than a binary search.
+	maxDepth = 3
 )
 
 // Jump4 is a boundary array with a jump table.
@@ -61,17 +69,19 @@ type Jump4 struct {
 // NewJump4 returns a Jump4 for the boundary array b. It keeps b and does
 // not copy it, so b must not change.
 func NewJump4(b []uint32) *Jump4 {
+	checkLen(len(b))
 	j := new(Jump4)
-	j.init(b)
+	j.init(b, 1)
 	return j
 }
 
-func (j *Jump4) init(b []uint32) {
-	j.b, j.indexShift = b, 32
+func (j *Jump4) init(b []uint32, depth int) {
+	// An empty array has no table. Contains looks at the length first.
+	// The array itself goes too, so that every empty table is the same.
 	if len(b) == 0 {
-		j.offsets = []uint32{0, 0}
 		return
 	}
+	j.b = b
 	j.first, j.last = b[0], b[len(b)-1]
 	prefixBits := bits.LeadingZeros32(j.first ^ j.last)
 	tableBits := tableBitsFor(len(b), 32-prefixBits)
@@ -88,7 +98,7 @@ func (j *Jump4) init(b []uint32) {
 
 	// With a table of one bucket, a child would get the same boundaries as
 	// this table and the recursion would not end.
-	if tableBits == 0 {
+	if tableBits == 0 || depth == maxDepth {
 		return
 	}
 	buckets := len(j.offsets) - 1
@@ -114,7 +124,7 @@ func (j *Jump4) init(b []uint32) {
 		}
 		j.childBits[h>>6] |= 1 << (h & 63)
 		j.children = j.children[:len(j.children)+1]
-		j.children[len(j.children)-1].init(b[lo:hi])
+		j.children[len(j.children)-1].init(b[lo:hi], depth+1)
 	}
 }
 
@@ -185,17 +195,17 @@ type Jump6 struct {
 // NewJump6 returns a Jump6 for the boundary array b. It keeps b and does
 // not copy it, so b must not change.
 func NewJump6(b []U128) *Jump6 {
+	checkLen(len(b))
 	j := new(Jump6)
-	j.init(b)
+	j.init(b, 1)
 	return j
 }
 
-func (j *Jump6) init(b []U128) {
-	j.b, j.indexShift = b, 64
+func (j *Jump6) init(b []U128, depth int) {
 	if len(b) == 0 {
-		j.offsets = []uint32{0, 0}
 		return
 	}
+	j.b = b
 	j.first, j.last = b[0], b[len(b)-1]
 	prefixBits := commonPrefix6(j.first, j.last)
 	tableBits := tableBitsFor(len(b), 128-prefixBits)
@@ -212,7 +222,7 @@ func (j *Jump6) init(b []U128) {
 
 	// With a table of one bucket, a child would get the same boundaries as
 	// this table and the recursion would not end.
-	if tableBits == 0 {
+	if tableBits == 0 || depth == maxDepth {
 		return
 	}
 	buckets := len(j.offsets) - 1
@@ -238,7 +248,7 @@ func (j *Jump6) init(b []U128) {
 		}
 		j.childBits[h>>6] |= 1 << (h & 63)
 		j.children = j.children[:len(j.children)+1]
-		j.children[len(j.children)-1].init(b[lo:hi])
+		j.children[len(j.children)-1].init(b[lo:hi], depth+1)
 	}
 }
 
@@ -312,4 +322,12 @@ func above6(k, x U128) int {
 	_, borrow := bits.Sub64(x.Lo, k.Lo, 0)
 	_, borrow = bits.Sub64(x.Hi, k.Hi, borrow)
 	return int(borrow)
+}
+
+// checkLen panics if a table cannot hold n boundaries. The offsets of a
+// table are 32-bit counts.
+func checkLen(n int) {
+	if uint64(n) > math.MaxUint32 {
+		panic("layout: a jump table holds at most 2^32-1 boundaries")
+	}
 }

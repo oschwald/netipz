@@ -2,6 +2,7 @@ package ipset
 
 import (
 	"net/netip"
+	"reflect"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -264,6 +265,27 @@ func TestBuilderDropsPendingBuffers(t *testing.T) {
 func TestOverlapsNilOnEmptySet(t *testing.T) {
 	if new(IPSet).Overlaps(nil) {
 		t.Error("an empty set overlaps nothing")
+	}
+}
+
+// Two sets with the same addresses are the same value, whatever the steps
+// that made them. Tests that compare sets with reflect.DeepEqual depend on
+// it, and it holds for netipx.
+func TestEqualSetsAreDeepEqual(t *testing.T) {
+	var b IPSetBuilder
+	b.AddPrefix(pfx("10.0.0.0/8"))
+	b.AddPrefix(pfx("fd00::/8"))
+	b.RemovePrefix(pfx("fd00::/8"))
+	if got, want := build(t, &b), setOf(t, "10.0.0.0/8"); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %#v, want %#v", got, want)
+	}
+	var c IPSetBuilder
+	c.AddPrefix(pfx("10.0.0.0/8"))
+	c.Complement()
+	c.Complement()
+	c.RemovePrefix(pfx("10.0.0.0/8"))
+	if got := build(t, &c); !reflect.DeepEqual(got, new(IPSet)) {
+		t.Errorf("got %#v, want the zero set", got)
 	}
 }
 

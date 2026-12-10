@@ -60,19 +60,27 @@ func Rank4(b []uint32, x uint32) int {
 
 // Rank6 is Rank4 for IPv6 keys.
 //
-// This search branches on each comparison. In the benchmark, a branch-free
-// search like Rank4 was slower for IPv6 at 100,000 ranges and more.
+// The search has no branch for an array of at most branchFreeMax6
+// boundaries. A longer array gets a search that branches on each
+// comparison. The limit is from benchmarks of sets with the shape of a
+// routing table. There, prefix queries on 100,000 ranges or more were 2 to
+// 5% faster with branches: each step is a cache miss, and a predicted
+// branch lets the CPU load the next entry early. With random keys the
+// search with no branch is faster at every size.
 func Rank6(b []U128, x U128) int {
-	lo, hi := 0, len(b)
-	for lo < hi {
-		m := int(uint(lo+hi) >> 1)
-		if b[m].Hi < x.Hi || (b[m].Hi == x.Hi && b[m].Lo <= x.Lo) {
-			lo = m + 1
-		} else {
-			hi = m
-		}
+	if len(b) > branchFreeMax6 {
+		return rank6Branching(b, x)
 	}
-	return lo
+	base, n := 0, len(b)
+	for n > 1 {
+		half := n >> 1
+		base += half &^ -above6(b[base+half-1], x)
+		n -= half
+	}
+	if n == 1 {
+		base += 1 - above6(b[base], x)
+	}
+	return base
 }
 
 // Contains4 reports whether x is in b.
@@ -124,6 +132,23 @@ func Overlaps4(a, b []uint32) bool { return overlaps(a, b, &ops4) }
 
 // Overlaps6 is Overlaps4 for IPv6 keys.
 func Overlaps6(a, b []U128) bool { return overlaps(a, b, &ops6) }
+
+// branchFreeMax6 is the longest array that Rank6 searches with no branch.
+const branchFreeMax6 = 4096
+
+// rank6Branching is Rank6 with a branch on each comparison.
+func rank6Branching(b []U128, x U128) int {
+	lo, hi := 0, len(b)
+	for lo < hi {
+		m := int(uint(lo+hi) >> 1)
+		if b[m].Hi < x.Hi || (b[m].Hi == x.Hi && b[m].Lo <= x.Lo) {
+			lo = m + 1
+		} else {
+			hi = m
+		}
+	}
+	return lo
+}
 
 func fromSpans[K any](spans []Span[K], ops *keyOps[K]) []K {
 	slices.SortFunc(spans, func(a, b Span[K]) int { return ops.compare(a.From, b.From) })
