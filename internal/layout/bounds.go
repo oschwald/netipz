@@ -1,0 +1,247 @@
+package layout
+
+import "slices"
+
+// A boundary array holds a set of keys as the points where membership
+// changes. The array is sorted and strictly increasing. An even index holds
+// the first key of a range. An odd index holds the first key after a range.
+// If the last range ends at the highest key, the array omits the end
+// boundary of that range, so the length is odd.
+//
+// A key is in the set if the count of boundaries at or below the key is
+// odd.
+
+// Span is an inclusive range of keys.
+type Span[K any] struct{ From, To K }
+
+// Op is a set operation for Merge4 and Merge6.
+type Op uint8
+
+// The set operations.
+const (
+	Union Op = iota
+	Intersect
+	Subtract
+)
+
+// FromSpans4 returns the boundary array for the union of spans. The spans
+// can be in any order and can overlap. Each span must have From at or
+// below To. FromSpans4 sorts spans in place.
+func FromSpans4(spans []Span[uint32]) []uint32 { return fromSpans(spans, &ops4) }
+
+// FromSpans6 is FromSpans4 for IPv6 keys.
+func FromSpans6(spans []Span[U128]) []U128 { return fromSpans(spans, &ops6) }
+
+// Spans4 returns the ranges in b, in order.
+func Spans4(b []uint32) []Span[uint32] { return toSpans(b, &ops4) }
+
+// Spans6 is Spans4 for IPv6 keys.
+func Spans6(b []U128) []Span[U128] { return toSpans(b, &ops6) }
+
+// Rank4 returns the count of boundaries in b that are at or below x.
+func Rank4(b []uint32, x uint32) int {
+	lo, hi := 0, len(b)
+	for lo < hi {
+		m := int(uint(lo+hi) >> 1)
+		if b[m] <= x {
+			lo = m + 1
+		} else {
+			hi = m
+		}
+	}
+	return lo
+}
+
+// Rank6 is Rank4 for IPv6 keys.
+func Rank6(b []U128, x U128) int {
+	lo, hi := 0, len(b)
+	for lo < hi {
+		m := int(uint(lo+hi) >> 1)
+		if b[m].Hi < x.Hi || (b[m].Hi == x.Hi && b[m].Lo <= x.Lo) {
+			lo = m + 1
+		} else {
+			hi = m
+		}
+	}
+	return lo
+}
+
+// Contains4 reports whether x is in b.
+func Contains4(b []uint32, x uint32) bool { return Rank4(b, x)&1 == 1 }
+
+// Contains6 is Contains4 for IPv6 keys.
+func Contains6(b []U128, x U128) bool { return Rank6(b, x)&1 == 1 }
+
+// ContainsSpan4 reports whether every key from from to to is in b. from
+// must not be above to.
+func ContainsSpan4(b []uint32, from, to uint32) bool {
+	r := Rank4(b, from)
+	return r&1 == 1 && Rank4(b, to) == r
+}
+
+// ContainsSpan6 is ContainsSpan4 for IPv6 keys.
+func ContainsSpan6(b []U128, from, to U128) bool {
+	r := Rank6(b, from)
+	return r&1 == 1 && Rank6(b, to) == r
+}
+
+// OverlapsSpan4 reports whether any key from from to to is in b. from must
+// not be above to.
+func OverlapsSpan4(b []uint32, from, to uint32) bool {
+	r := Rank4(b, from)
+	return r&1 == 1 || Rank4(b, to) != r
+}
+
+// OverlapsSpan6 is OverlapsSpan4 for IPv6 keys.
+func OverlapsSpan6(b []U128, from, to U128) bool {
+	r := Rank6(b, from)
+	return r&1 == 1 || Rank6(b, to) != r
+}
+
+// Merge4 returns a new boundary array for a op b.
+func Merge4(a, b []uint32, op Op) []uint32 { return merge(a, b, op, &ops4) }
+
+// Merge6 is Merge4 for IPv6 keys.
+func Merge6(a, b []U128, op Op) []U128 { return merge(a, b, op, &ops6) }
+
+// Complement4 returns a new boundary array for every key that is not in b.
+func Complement4(b []uint32) []uint32 { return complement(b, &ops4) }
+
+// Complement6 is Complement4 for IPv6 keys.
+func Complement6(b []U128) []U128 { return complement(b, &ops6) }
+
+// Overlaps4 reports whether a and b share a key.
+func Overlaps4(a, b []uint32) bool { return overlaps(a, b, &ops4) }
+
+// Overlaps6 is Overlaps4 for IPv6 keys.
+func Overlaps6(a, b []U128) bool { return overlaps(a, b, &ops6) }
+
+func fromSpans[K any](spans []Span[K], ops *keyOps[K]) []K {
+	slices.SortFunc(spans, func(a, b Span[K]) int { return ops.compare(a.From, b.From) })
+
+	out := make([]K, 0, 2*len(spans))
+	for i := 0; i < len(spans); {
+		from, to := spans[i].From, spans[i].To
+		end, bounded := ops.next(to)
+		i++
+		// Join each later span that overlaps this span or starts right
+		// after it.
+		for i < len(spans) && (!bounded || ops.compare(spans[i].From, end) <= 0) {
+			if ops.compare(spans[i].To, to) > 0 {
+				to = spans[i].To
+				end, bounded = ops.next(to)
+			}
+			i++
+		}
+		out = append(out, from)
+		if bounded {
+			out = append(out, end)
+		}
+	}
+	return trim(out)
+}
+
+func toSpans[K any](b []K, ops *keyOps[K]) []Span[K] {
+	out := make([]Span[K], 0, (len(b)+1)/2)
+	for i := 0; i+1 < len(b); i += 2 {
+		out = append(out, Span[K]{b[i], ops.prev(b[i+1])})
+	}
+	if len(b)&1 == 1 {
+		out = append(out, Span[K]{b[len(b)-1], ops.highest})
+	}
+	return out
+}
+
+func merge[K any](a, b []K, op Op, ops *keyOps[K]) []K {
+	out := make([]K, 0, len(a)+len(b))
+	var inA, inB, inOut bool
+	for i, j := 0, 0; i < len(a) || j < len(b); {
+		k, stepA, stepB := nextBoundary(a, b, i, j, ops)
+		if stepA {
+			i++
+			inA = !inA
+		}
+		if stepB {
+			j++
+			inB = !inB
+		}
+		if in := op.apply(inA, inB); in != inOut {
+			out = append(out, k)
+			inOut = in
+		}
+	}
+	return trim(out)
+}
+
+func complement[K any](b []K, ops *keyOps[K]) []K {
+	var lowest K
+	if len(b) > 0 && ops.compare(b[0], lowest) == 0 {
+		return slices.Clone(b[1:])
+	}
+	out := make([]K, 0, len(b)+1)
+	out = append(out, lowest)
+	return append(out, b...)
+}
+
+func overlaps[K any](a, b []K, ops *keyOps[K]) bool {
+	var inA, inB bool
+	for i, j := 0, 0; i < len(a) || j < len(b); {
+		// An array with no boundaries left and no open range cannot
+		// overlap the rest of the other array.
+		if (i == len(a) && !inA) || (j == len(b) && !inB) {
+			return false
+		}
+		_, stepA, stepB := nextBoundary(a, b, i, j, ops)
+		if stepA {
+			i++
+			inA = !inA
+		}
+		if stepB {
+			j++
+			inB = !inB
+		}
+		if inA && inB {
+			return true
+		}
+	}
+	return false
+}
+
+// nextBoundary returns the lower of a[i] and b[j] and which of the two
+// arrays hold that key. At least one of i and j must be in range.
+func nextBoundary[K any](a, b []K, i, j int, ops *keyOps[K]) (k K, stepA, stepB bool) {
+	if j == len(b) {
+		return a[i], true, false
+	}
+	if i == len(a) {
+		return b[j], false, true
+	}
+	c := ops.compare(a[i], b[j])
+	if c <= 0 {
+		return a[i], true, c == 0
+	}
+	return b[j], false, true
+}
+
+func (op Op) apply(inA, inB bool) bool {
+	switch op {
+	case Union:
+		return inA || inB
+	case Intersect:
+		return inA && inB
+	case Subtract:
+		return inA && !inB
+	default:
+		panic("layout: unknown Op")
+	}
+}
+
+// trim returns b in an array of its own length if more than 1/8 of the
+// capacity of b is unused. A result can be far shorter than the inputs that
+// set its capacity, and a set lives long.
+func trim[K any](b []K) []K {
+	if cap(b)-len(b) > cap(b)/8 {
+		return slices.Clone(b)
+	}
+	return b
+}

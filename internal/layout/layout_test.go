@@ -1,0 +1,403 @@
+package layout
+
+import (
+	"math"
+	"math/rand/v2"
+	"net/netip"
+	"slices"
+	"testing"
+)
+
+const max32 = math.MaxUint32
+
+var max128 = U128{Hi: math.MaxUint64, Lo: math.MaxUint64}
+
+func TestKeyRoundTrip(t *testing.T) {
+	for _, s := range []string{"0.0.0.0", "255.255.255.255", "10.1.2.3"} {
+		ip := netip.MustParseAddr(s)
+		if got := Addr4(Key4(ip)); got != ip {
+			t.Errorf("Addr4(Key4(%v)) = %v", ip, got)
+		}
+	}
+	for _, s := range []string{
+		"::",
+		"ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+		"::ffff:10.0.0.1",
+		"2001:db8::1",
+	} {
+		ip := netip.MustParseAddr(s)
+		if got := Addr6(Key6(ip)); got != ip {
+			t.Errorf("Addr6(Key6(%v)) = %v", ip, got)
+		}
+	}
+	if got := Key4(netip.MustParseAddr("1.2.3.4")); got != 0x01020304 {
+		t.Errorf("Key4(1.2.3.4) = %#x", got)
+	}
+	want := U128{Hi: 0x20010db800000000, Lo: 1}
+	if got := Key6(netip.MustParseAddr("2001:db8::1")); got != want {
+		t.Errorf("Key6(2001:db8::1) = %v", got)
+	}
+}
+
+func TestU128Compare(t *testing.T) {
+	a, b := U128{Hi: 1, Lo: 0}, U128{Hi: 0, Lo: math.MaxUint64}
+	if a.Compare(b) != 1 || b.Compare(a) != -1 || a.Compare(a) != 0 {
+		t.Errorf("Compare is wrong for %v and %v", a, b)
+	}
+}
+
+func TestFromSpans4(t *testing.T) {
+	got := FromSpans4([]Span[uint32]{{31, 40}, {10, 20}, {15, 30}, {50, 50}})
+	if want := []uint32{10, 41, 50, 51}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+
+	// The end boundary of a range that ends at the highest key is omitted.
+	got = FromSpans4([]Span[uint32]{{0xFFFFFFF0, max32}, {5, 9}, {0xFFFFFFFF, max32}})
+	if want := []uint32{5, 10, 0xFFFFFFF0}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if !Contains4(got, max32) {
+		t.Error("the set must contain the highest key")
+	}
+	wantSpans := []Span[uint32]{{5, 9}, {0xFFFFFFF0, max32}}
+	if s := Spans4(got); !slices.Equal(s, wantSpans) {
+		t.Errorf("Spans4 = %v, want %v", s, wantSpans)
+	}
+
+	if got := FromSpans4(nil); len(got) != 0 {
+		t.Errorf("FromSpans4(nil) = %v", got)
+	}
+}
+
+func TestFromSpans6(t *testing.T) {
+	// The second span starts one past a Lo overflow of the first.
+	got := FromSpans6([]Span[U128]{
+		{U128{1, 0}, U128{1, 5}},
+		{U128{0, 10}, U128{0, math.MaxUint64}},
+	})
+	if want := []U128{{0, 10}, {1, 6}}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+
+	got = FromSpans6([]Span[U128]{{U128{5, 0}, max128}})
+	if want := []U128{{5, 0}}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if !Contains6(got, max128) {
+		t.Error("the set must contain the highest key")
+	}
+	wantSpans := []Span[U128]{{U128{5, 0}, max128}}
+	if s := Spans6(got); !slices.Equal(s, wantSpans) {
+		t.Errorf("Spans6 = %v, want %v", s, wantSpans)
+	}
+
+	// The last key before a Hi change.
+	got = []U128{{0, 10}, {1, 0}}
+	wantSpans = []Span[U128]{{U128{0, 10}, U128{0, math.MaxUint64}}}
+	if s := Spans6(got); !slices.Equal(s, wantSpans) {
+		t.Errorf("Spans6 = %v, want %v", s, wantSpans)
+	}
+}
+
+func TestRank4(t *testing.T) {
+	b := []uint32{10, 41, 50, 51}
+	for x, want := range map[uint32]int{9: 0, 10: 1, 40: 1, 41: 2, 49: 2, 50: 3, 51: 4, max32: 4} {
+		if got := Rank4(b, x); got != want {
+			t.Errorf("Rank4(%d) = %d, want %d", x, got, want)
+		}
+	}
+	if got := Rank4(nil, 5); got != 0 {
+		t.Errorf("Rank4(nil, 5) = %d", got)
+	}
+}
+
+func TestRank6(t *testing.T) {
+	b := []U128{{0, 10}, {0, 41}, {2, 0}, {2, 1}}
+	tests := []struct {
+		x    U128
+		want int
+	}{
+		{U128{0, 9}, 0},
+		{U128{0, 10}, 1},
+		{U128{0, 41}, 2},
+		{U128{1, math.MaxUint64}, 2},
+		{U128{2, 0}, 3},
+		{U128{2, 1}, 4},
+		{max128, 4},
+	}
+	for _, tt := range tests {
+		if got := Rank6(b, tt.x); got != tt.want {
+			t.Errorf("Rank6(%v) = %d, want %d", tt.x, got, tt.want)
+		}
+	}
+}
+
+func TestSpanQueries4(t *testing.T) {
+	b := []uint32{10, 41, 50, 51}
+	contains := []struct {
+		from, to uint32
+		want     bool
+	}{{10, 40, true}, {10, 41, false}, {41, 49, false}, {50, 50, true}, {40, 50, false}}
+	for _, tt := range contains {
+		if got := ContainsSpan4(b, tt.from, tt.to); got != tt.want {
+			t.Errorf("ContainsSpan4(%d, %d) = %v", tt.from, tt.to, got)
+		}
+	}
+	overlaps := []struct {
+		from, to uint32
+		want     bool
+	}{{41, 49, false}, {40, 45, true}, {0, 9, false}, {0, 10, true}, {0, max32, true}, {52, max32, false}}
+	for _, tt := range overlaps {
+		if got := OverlapsSpan4(b, tt.from, tt.to); got != tt.want {
+			t.Errorf("OverlapsSpan4(%d, %d) = %v", tt.from, tt.to, got)
+		}
+	}
+	if !ContainsSpan4([]uint32{0}, 0, max32) {
+		t.Error("the full set must contain the full span")
+	}
+}
+
+func TestSpanQueries6(t *testing.T) {
+	b := []U128{{0, 10}, {1, 41}}
+	if !ContainsSpan6(b, U128{0, 10}, U128{1, 40}) {
+		t.Error("ContainsSpan6 must be true for the exact range")
+	}
+	if ContainsSpan6(b, U128{0, 10}, U128{1, 41}) {
+		t.Error("ContainsSpan6 must be false one past the range")
+	}
+	if !OverlapsSpan6(b, U128{1, 40}, max128) {
+		t.Error("OverlapsSpan6 must be true at the last key of the range")
+	}
+	if OverlapsSpan6(b, U128{1, 41}, max128) {
+		t.Error("OverlapsSpan6 must be false after the range")
+	}
+}
+
+func TestMerge4(t *testing.T) {
+	a, b := []uint32{10, 41}, []uint32{30, 61}
+	tests := []struct {
+		name string
+		a, b []uint32
+		op   Op
+		want []uint32
+	}{
+		{"union", a, b, Union, []uint32{10, 61}},
+		{"intersect", a, b, Intersect, []uint32{30, 41}},
+		{"subtract", a, b, Subtract, []uint32{10, 30}},
+		{"subtract self", a, a, Subtract, nil},
+		{"union nil", a, nil, Union, []uint32{10, 41}},
+		{"intersect nil", a, nil, Intersect, nil},
+		{"subtract from nil", nil, a, Subtract, nil},
+		{"union open end", []uint32{0xFFFFFFF0}, []uint32{5, 9}, Union, []uint32{5, 9, 0xFFFFFFF0}},
+		{"subtract from open end", []uint32{100}, []uint32{200, 300}, Subtract, []uint32{100, 200, 300}},
+		{"intersect open ends", []uint32{100}, []uint32{200}, Intersect, []uint32{200}},
+		{"union adjacent", []uint32{10, 20}, []uint32{20, 30}, Union, []uint32{10, 30}},
+		{"subtract middle", []uint32{10, 41}, []uint32{20, 30}, Subtract, []uint32{10, 20, 30, 41}},
+	}
+	for _, tt := range tests {
+		got := Merge4(tt.a, tt.b, tt.op)
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: got %v, want %v", tt.name, got, tt.want)
+		}
+	}
+
+	// The result must not share memory with an input.
+	got := Merge4(a, nil, Union)
+	got[0] = 99
+	if a[0] != 10 {
+		t.Error("Merge4 result aliases its input")
+	}
+}
+
+func TestMerge6(t *testing.T) {
+	a := []U128{{0, 10}, {1, 0}}
+	b := []U128{{0, 20}, {2, 0}}
+	if got, want := Merge6(a, b, Union), []U128{{0, 10}, {2, 0}}; !slices.Equal(got, want) {
+		t.Errorf("union: got %v, want %v", got, want)
+	}
+	if got, want := Merge6(a, b, Intersect), []U128{{0, 20}, {1, 0}}; !slices.Equal(got, want) {
+		t.Errorf("intersect: got %v, want %v", got, want)
+	}
+	if got, want := Merge6(a, b, Subtract), []U128{{0, 10}, {0, 20}}; !slices.Equal(got, want) {
+		t.Errorf("subtract: got %v, want %v", got, want)
+	}
+}
+
+func TestComplement4(t *testing.T) {
+	tests := []struct{ in, want []uint32 }{
+		{nil, []uint32{0}},
+		{[]uint32{0}, nil},
+		{[]uint32{10, 41}, []uint32{0, 10, 41}},
+		{[]uint32{0, 10}, []uint32{10}},
+	}
+	for _, tt := range tests {
+		if got := Complement4(tt.in); !slices.Equal(got, tt.want) {
+			t.Errorf("Complement4(%v) = %v, want %v", tt.in, got, tt.want)
+		}
+	}
+
+	in := []uint32{0, 10}
+	got := Complement4(in)
+	got[0] = 99
+	if in[1] != 10 {
+		t.Error("Complement4 result aliases its input")
+	}
+}
+
+func TestComplement6(t *testing.T) {
+	if got, want := Complement6(nil), []U128{{0, 0}}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if got := Complement6([]U128{{0, 0}}); len(got) != 0 {
+		t.Errorf("got %v, want empty", got)
+	}
+	if got, want := Complement6([]U128{{0, 5}}), []U128{{0, 0}, {0, 5}}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestOverlaps4(t *testing.T) {
+	tests := []struct {
+		a, b []uint32
+		want bool
+	}{
+		{[]uint32{10, 41}, []uint32{41, 50}, false},
+		{[]uint32{10, 41}, []uint32{40, 50}, true},
+		{[]uint32{10, 41}, nil, false},
+		{nil, []uint32{10, 41}, false},
+		{[]uint32{100}, []uint32{5, 9, 0xFFFFFFFF}, true},
+		{[]uint32{10, 20, 30, 40}, []uint32{20, 30, 40, 50}, false},
+	}
+	for _, tt := range tests {
+		if got := Overlaps4(tt.a, tt.b); got != tt.want {
+			t.Errorf("Overlaps4(%v, %v) = %v", tt.a, tt.b, got)
+		}
+		if got := Overlaps4(tt.b, tt.a); got != tt.want {
+			t.Errorf("Overlaps4(%v, %v) = %v", tt.b, tt.a, got)
+		}
+	}
+}
+
+func TestOverlaps6(t *testing.T) {
+	a := []U128{{0, 10}, {1, 0}}
+	if Overlaps6(a, []U128{{1, 0}, {2, 0}}) {
+		t.Error("adjacent ranges must not overlap")
+	}
+	if !Overlaps6(a, []U128{{0, math.MaxUint64}}) {
+		t.Error("ranges that share one key must overlap")
+	}
+}
+
+func TestContainsA4(t *testing.T) {
+	testContains4(t, func(b []uint32) func(uint32) bool {
+		return func(x uint32) bool { return Contains4(b, x) }
+	})
+}
+
+func TestContainsA6(t *testing.T) {
+	testContains6(t, func(b []U128) func(U128) bool {
+		return func(x U128) bool { return Contains6(b, x) }
+	})
+}
+
+// testContains4 checks contains against a linear scan for a fixed list of
+// boundary arrays. For each array it probes every boundary, both neighbors
+// of every boundary, 0, and the highest key.
+func testContains4(t *testing.T, build func(b []uint32) (contains func(uint32) bool)) {
+	t.Helper()
+	rng := rand.New(rand.NewPCG(1, 2))
+
+	spread := make([]Span[uint32], 1000)
+	for i := range spread {
+		from := rng.Uint32()
+		spread[i] = Span[uint32]{from, from + min(rng.Uint32N(1<<16), max32-from)}
+	}
+	dense := make([]Span[uint32], 1000)
+	for i := range dense {
+		from := 0x0A0B0000 + rng.Uint32N(1<<16)
+		dense[i] = Span[uint32]{from, from + rng.Uint32N(8)}
+	}
+
+	cases := map[string][]uint32{
+		"empty":          nil,
+		"all":            {0},
+		"one range":      {10, 41},
+		"open end":       {0xFFFFFFF0},
+		"single address": {7, 8},
+		"highest only":   {max32},
+		"spread":         FromSpans4(spread),
+		"dense":          FromSpans4(dense),
+	}
+	for name, b := range cases {
+		contains := build(b)
+		probes := []uint32{0, max32}
+		for _, k := range b {
+			probes = append(probes, k-1, k, k+1)
+		}
+		for _, x := range probes {
+			want := false
+			for _, k := range b {
+				if k <= x {
+					want = !want
+				}
+			}
+			if got := contains(x); got != want {
+				t.Fatalf("%s: contains(%#x) = %v, want %v", name, x, got, want)
+			}
+		}
+	}
+}
+
+func testContains6(t *testing.T, build func(b []U128) (contains func(U128) bool)) {
+	t.Helper()
+	rng := rand.New(rand.NewPCG(3, 4))
+
+	spread := make([]Span[U128], 1000)
+	for i := range spread {
+		hi := rng.Uint64()
+		spread[i] = Span[U128]{U128{hi, rng.Uint64()}, U128{hi, math.MaxUint64}}
+	}
+	dense := make([]Span[U128], 1000)
+	for i := range dense {
+		lo := rng.Uint64N(1 << 20)
+		dense[i] = Span[U128]{U128{0x20010db800000000, lo}, U128{0x20010db800000000, lo + rng.Uint64N(8)}}
+	}
+
+	cases := map[string][]U128{
+		"empty":        nil,
+		"all":          {{0, 0}},
+		"one range":    {{0, 10}, {0, 41}},
+		"open end":     {{math.MaxUint64, 5}},
+		"across hi":    {{0, math.MaxUint64}, {1, 1}},
+		"highest only": {max128},
+		"spread":       FromSpans6(spread),
+		"dense":        FromSpans6(dense),
+	}
+	for name, b := range cases {
+		contains := build(b)
+		probes := []U128{{0, 0}, max128}
+		for _, k := range b {
+			prev := U128{k.Hi, k.Lo - 1}
+			if k.Lo == 0 {
+				prev.Hi--
+			}
+			next := U128{k.Hi, k.Lo + 1}
+			if next.Lo == 0 {
+				next.Hi++
+			}
+			probes = append(probes, prev, k, next)
+		}
+		for _, x := range probes {
+			want := false
+			for _, k := range b {
+				if k.Compare(x) <= 0 {
+					want = !want
+				}
+			}
+			if got := contains(x); got != want {
+				t.Fatalf("%s: contains(%v) = %v, want %v", name, x, got, want)
+			}
+		}
+	}
+}
