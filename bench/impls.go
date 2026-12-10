@@ -35,6 +35,7 @@ type impl struct {
 var impls = []impl{
 	{"netipx", buildNetipx},
 	{"ipset", buildBounds},
+	{"B-jump", buildJump},
 	{"bart", buildBart},
 	{"netipds", buildNetipds},
 	{"mmdb", buildMMDB},
@@ -92,6 +93,27 @@ func buildBounds(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
 		hits := 0
 		for _, ip := range q {
 			if s.Contains(ip) {
+				hits++
+			}
+		}
+		return hits
+	}, true
+}
+
+// buildJump builds candidate B. It holds IPv4 only.
+func buildJump(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
+	spans := make([]layout.Span[uint32], 0, len(ranges))
+	for _, r := range ranges {
+		if !r.From().Is4() {
+			return nil, false
+		}
+		spans = append(spans, layout.Span[uint32]{From: layout.Key4(r.From()), To: layout.Key4(r.To())})
+	}
+	j := layout.NewJump4(layout.FromSpans4(spans))
+	return func(q []netip.Addr) int {
+		hits := 0
+		for _, ip := range q {
+			if ip.Is4() && j.Contains(layout.Key4(ip)) {
 				hits++
 			}
 		}
