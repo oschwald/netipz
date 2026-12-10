@@ -39,20 +39,29 @@ func Spans4(b []uint32) []Span[uint32] { return toSpans(b, &ops4) }
 func Spans6(b []U128) []Span[U128] { return toSpans(b, &ops6) }
 
 // Rank4 returns the count of boundaries in b that are at or below x.
+//
+// The search has no branch that depends on the data. With random queries,
+// a search that branches on each comparison spends most of its time on
+// branch mispredictions.
 func Rank4(b []uint32, x uint32) int {
-	lo, hi := 0, len(b)
-	for lo < hi {
-		m := int(uint(lo+hi) >> 1)
-		if b[m] <= x {
-			lo = m + 1
-		} else {
-			hi = m
-		}
+	base, n := 0, len(b)
+	for n > 1 {
+		half := n >> 1
+		// above is 1 if b[base+half-1] > x, and 0 if not.
+		above := int((uint64(x) - uint64(b[base+half-1])) >> 63)
+		base += half &^ -above
+		n -= half
 	}
-	return lo
+	if n == 1 {
+		base += 1 - int((uint64(x)-uint64(b[base]))>>63)
+	}
+	return base
 }
 
 // Rank6 is Rank4 for IPv6 keys.
+//
+// This search branches on each comparison. In the benchmark, a branch-free
+// search like Rank4 was slower for IPv6 at 100,000 ranges and more.
 func Rank6(b []U128, x U128) int {
 	lo, hi := 0, len(b)
 	for lo < hi {
