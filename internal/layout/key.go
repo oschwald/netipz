@@ -95,6 +95,11 @@ var ops6 = keyOps[U128]{
 	highest: U128{Hi: math.MaxUint64, Lo: math.MaxUint64},
 }
 
+// maxStackZone is the longest zone that key6 reads with no allocation. A
+// zone is the name of a network interface on most systems, and Linux
+// limits that name to 15 bytes.
+const maxStackZone = 16
+
 // key6 returns the first 16 bytes of the binary form of ip as an integer,
 // and the length of the binary form. The length is 16 for an IPv6 address
 // with no zone. The key is zero if the length is below 16.
@@ -105,7 +110,9 @@ var ops6 = keyOps[U128]{
 // that stall cost about 4 ns for each conversion, and it stopped the CPU
 // from running lookups at the same time.
 func key6(ip netip.Addr) (k U128, n int) {
-	var buf [16]byte
+	// The room after the first 16 bytes is for a zone. AppendBinary
+	// allocates if the zone is longer than that.
+	var buf [16 + maxStackZone]byte
 	b, err := ip.AppendBinary(buf[:0])
 	if err != nil {
 		// AppendBinary has no error path in Go 1.26.

@@ -118,6 +118,9 @@ func (j *Jump4) init(b []uint32) {
 	}
 }
 
+// Bounds returns the boundary array of j. The caller must not change it.
+func (j *Jump4) Bounds() []uint32 { return j.b }
+
 // Contains reports whether x is in the set.
 func (j *Jump4) Contains(x uint32) bool {
 	rank := 0
@@ -238,6 +241,9 @@ func (j *Jump6) init(b []U128) {
 		j.children[len(j.children)-1].init(b[lo:hi])
 	}
 }
+
+// Bounds returns the boundary array of j. The caller must not change it.
+func (j *Jump6) Bounds() []U128 { return j.b }
 
 // Contains reports whether x is in the set.
 func (j *Jump6) Contains(x U128) bool {

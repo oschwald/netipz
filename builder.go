@@ -1,0 +1,248 @@
+// Package ipset is a fast replacement for the IPSet of go4.org/netipx.
+//
+// The types and methods have the names and signatures of netipx.IPSet and
+// netipx.IPSetBuilder. The results are the same, with these exceptions:
+//
+//   - ContainsRange reports false for a range that is not valid. netipx
+//     can report true for a range with From after To.
+//   - An error from IPSetBuilder.IPSet has no stack trace.
+package ipset
+
+import (
+	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
+
+	"go4.org/netipx"
+
+	"github.com/oschwald/ipset/internal/layout"
+)
+
+// IPSetBuilder collects addresses, prefixes and ranges and makes an IPSet
+// from them.
+//
+// The zero value is an empty builder that is ready for use. Each method acts
+// on the set as it is at the time of the call, so a later Add can put back
+// an address that Remove took out. The input can overlap in any way.
+//
+// The methods do not return errors. The builder skips input that is not
+// valid and keeps an error for it. The IPSet method returns those errors.
+//
+// Copy a builder with Clone. A copy made by assignment shares memory with
+// the original, and a change to one of the two can show in the other.
+//
+// A set holds at most 2^32-1 boundaries of each address family. A range
+// has 2 boundaries, or 1 if it ends at the highest address. The IPSet
+// method panics above that. Such a set needs more than 16 GiB.
+type IPSetBuilder struct {
+	// v4 and v6 are the boundary arrays of the set as it was at the last
+	// flush. Nothing writes to an array after it is made, so sets and
+	// clones can share one.
+	v4 []uint32
+	v6 []layout.U128
+
+	// pending4 and pending6 are the ranges that are not in v4 and v6 yet.
+	// All of them are adds, or all of them are removes.
+	pending4      []layout.Span[uint32]
+	pending6      []layout.Span[layout.U128]
+	pendingRemove bool
+
+	// invalid holds one error for each input that was not valid.
+	invalid []error
+}
+
+// Clone returns an independent copy of b. A later change to one of the two
+// builders does not show in the other. The copy starts with no errors.
+//
+// Clone only reads b, so many goroutines can clone one builder at the same
+// time.
+func (b *IPSetBuilder) Clone() *IPSetBuilder {
+	return &IPSetBuilder{
+		v4: b.v4,
+		v6: b.v6,
+		// A flush sorts the pending ranges in place, so the copy needs
+		// its own.
+		pending4:      slices.Clone(b.pending4),
+		pending6:      slices.Clone(b.pending6),
+		pendingRemove: b.pendingRemove,
+	}
+}
+
+// Add puts ip in the set.
+func (b *IPSetBuilder) Add(ip netip.Addr) { b.changeAddr(ip, false) }
+
+// AddPrefix puts every address of p in the set. It ignores host bits in p.
+func (b *IPSetBuilder) AddPrefix(p netip.Prefix) { b.changePrefix(p, false) }
+
+// AddRange puts every address of r in the set.
+func (b *IPSetBuilder) AddRange(r netipx.IPRange) { b.changeRange(r, false) }
+
+// AddSet puts every address of set in the builder. A nil set adds nothing.
+func (b *IPSetBuilder) AddSet(set *IPSet) {
+	if set != nil {
+		b.merge(set, layout.Union)
+	}
+}
+
+// Remove takes ip out of the set.
+func (b *IPSetBuilder) Remove(ip netip.Addr) { b.changeAddr(ip, true) }
+
+// RemovePrefix takes every address of p out of the set.
+func (b *IPSetBuilder) RemovePrefix(p netip.Prefix) { b.changePrefix(p, true) }
+
+// RemoveRange takes every address of r out of the set.
+func (b *IPSetBuilder) RemoveRange(r netipx.IPRange) { b.changeRange(r, true) }
+
+// RemoveSet takes every address of set out of the builder. A nil set
+// removes nothing.
+func (b *IPSetBuilder) RemoveSet(set *IPSet) {
+	if set != nil {
+		b.merge(set, layout.Subtract)
+	}
+}
+
+// Complement replaces the set with every IPv4 and IPv6 address that is not
+// in it.
+func (b *IPSetBuilder) Complement() {
+	b.flush()
+	b.v4 = layout.Complement4(b.v4)
+	b.v6 = layout.Complement6(b.v6)
+}
+
+// Intersect keeps only the addresses that are also in set. A nil set
+// leaves the builder empty.
+func (b *IPSetBuilder) Intersect(set *IPSet) {
+	if set == nil {
+		// netipx leaves b empty here.
+		set = new(IPSet)
+	}
+	b.merge(set, layout.Intersect)
+}
+
+// IPSet returns the set as it is now. The returned set does not change when
+// the builder changes later.
+//
+// The error is not nil if the builder got input that was not valid since
+// the last call. The returned set is usable in that case too. It holds the
+// result of the valid input. The call clears the errors, and the builder
+// stays usable.
+func (b *IPSetBuilder) IPSet() (*IPSet, error) {
+	b.flush()
+	err := errors.Join(b.invalid...)
+	b.invalid = nil
+	return newIPSet(b.v4, b.v6), err
+}
+
+// flush applies the pending ranges to v4 and v6. It drops the pending
+// arrays, so a copy of the builder made after a build shares no memory that
+// a later change writes to.
+func (b *IPSetBuilder) flush() {
+	op := layout.Union
+	if b.pendingRemove {
+		op = layout.Subtract
+	}
+	if len(b.pending4) > 0 {
+		b.v4 = apply4(b.v4, layout.FromSpans4(b.pending4), op)
+		b.pending4 = nil
+	}
+	if len(b.pending6) > 0 {
+		b.v6 = apply6(b.v6, layout.FromSpans6(b.pending6), op)
+		b.pending6 = nil
+	}
+}
+
+// changeAddr puts ip in the set, or takes it out if remove is true.
+func (b *IPSetBuilder) changeAddr(ip netip.Addr, remove bool) {
+	if !ip.IsValid() {
+		b.invalid = append(b.invalid, errors.New("ipset: "+opName(remove)+" of an address that is not valid"))
+		return
+	}
+	b.pend(netipx.IPRangeFrom(ip, ip), remove)
+}
+
+// pend adds r to the pending ranges. r must be valid.
+func (b *IPSetBuilder) pend(r netipx.IPRange, remove bool) {
+	// The order of an add and a remove matters, so the pending ranges of
+	// the other kind go first.
+	if remove != b.pendingRemove {
+		b.flush()
+		b.pendingRemove = remove
+	}
+	if r.From().Is4() {
+		b.pending4 = append(b.pending4, span4(r))
+	} else {
+		b.pending6 = append(b.pending6, span6(r))
+	}
+}
+
+// changePrefix is changeAddr for every address of p.
+func (b *IPSetBuilder) changePrefix(p netip.Prefix, remove bool) {
+	if !p.IsValid() {
+		b.invalid = append(b.invalid, fmt.Errorf(
+			"ipset: %sPrefix of %v/%d, which is not a valid prefix", opName(remove), p.Addr(), p.Bits()))
+		return
+	}
+	b.pend(netipx.RangeOfPrefix(p), remove)
+}
+
+// changeRange is changeAddr for every address of r.
+func (b *IPSetBuilder) changeRange(r netipx.IPRange, remove bool) {
+	if !r.IsValid() {
+		b.invalid = append(b.invalid, fmt.Errorf(
+			"ipset: %sRange of %v to %v, which is not a valid range", opName(remove), r.From(), r.To()))
+		return
+	}
+	b.pend(r, remove)
+}
+
+func (b *IPSetBuilder) merge(set *IPSet, op layout.Op) {
+	b.flush()
+	b.v4 = apply4(b.v4, set.v4.Bounds(), op)
+	b.v6 = apply6(b.v6, set.v6.Bounds(), op)
+}
+
+// apply4 returns a op b. It does not run a merge if one side is empty.
+func apply4(a, b []uint32, op layout.Op) []uint32 {
+	switch {
+	case len(a) == 0 && op == layout.Union:
+		return b
+	case len(a) == 0 || len(b) == 0 && op == layout.Intersect:
+		return nil
+	case len(b) == 0:
+		return a
+	}
+	return layout.Merge4(a, b, op)
+}
+
+// apply6 is apply4 for IPv6.
+func apply6(a, b []layout.U128, op layout.Op) []layout.U128 {
+	switch {
+	case len(a) == 0 && op == layout.Union:
+		return b
+	case len(a) == 0 || len(b) == 0 && op == layout.Intersect:
+		return nil
+	case len(b) == 0:
+		return a
+	}
+	return layout.Merge6(a, b, op)
+}
+
+// span4 returns the keys of r. r must be a valid IPv4 range.
+func span4(r netipx.IPRange) layout.Span[uint32] {
+	return layout.Span[uint32]{From: layout.Key4(r.From()), To: layout.Key4(r.To())}
+}
+
+// span6 returns the keys of r. r must be a valid IPv6 range.
+func span6(r netipx.IPRange) layout.Span[layout.U128] {
+	return layout.Span[layout.U128]{From: layout.Key6(r.From()), To: layout.Key6(r.To())}
+}
+
+// opName returns the first word of the name of the method that makes a
+// change.
+func opName(remove bool) string {
+	if remove {
+		return "Remove"
+	}
+	return "Add"
+}
