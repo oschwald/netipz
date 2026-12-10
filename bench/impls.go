@@ -1,0 +1,213 @@
+// Package bench compares IP set implementations.
+package bench
+
+import (
+	"bytes"
+	"net/netip"
+
+	"github.com/aromatt/netipds"
+	"github.com/gaissmai/bart"
+	"github.com/maxmind/mmdbwriter"
+	"github.com/maxmind/mmdbwriter/mmdbtype"
+	"github.com/oschwald/maxminddb-golang/v2"
+	"go4.org/netipx"
+
+	"github.com/oschwald/ipset/internal/layout"
+)
+
+// maxPrefixes is the most prefixes that a prefix-based implementation gets.
+// Above this count the build takes too long for a benchmark run.
+const maxPrefixes = 20_000_000
+
+// maxMMDBRanges is the most ranges that the MMDB implementation gets.
+const maxMMDBRanges = 1_000_000
+
+// An impl is one implementation of an IP set.
+type impl struct {
+	name string
+	// build returns a function that looks up every query and returns the
+	// count of hits. The loop in that function calls a concrete type, so
+	// that no interface call is in the measured path. ok is false if the
+	// implementation cannot hold the input.
+	build func(ranges []netipx.IPRange) (lookup func(q []netip.Addr) int, ok bool)
+}
+
+var impls = []impl{
+	{"netipx", buildNetipx},
+	{"ipset", buildBounds},
+	{"bart", buildBart},
+	{"netipds", buildNetipds},
+	{"mmdb", buildMMDB},
+}
+
+func buildNetipx(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
+	var b netipx.IPSetBuilder
+	for _, r := range ranges {
+		b.AddRange(r)
+	}
+	s, err := b.IPSet()
+	if err != nil {
+		panic(err)
+	}
+	return func(q []netip.Addr) int {
+		hits := 0
+		for _, ip := range q {
+			if s.Contains(ip) {
+				hits++
+			}
+		}
+		return hits
+	}, true
+}
+
+// boundsSet is candidate A: one boundary array per address family. It
+// stands in for the IPSet type until that type exists.
+type boundsSet struct {
+	v4 []uint32
+	v6 []layout.U128
+}
+
+func (s *boundsSet) Contains(ip netip.Addr) bool {
+	if ip.Is4() {
+		return layout.Contains4(s.v4, layout.Key4(ip))
+	}
+	if !ip.Is6() || ip.Zone() != "" {
+		return false
+	}
+	return layout.Contains6(s.v6, layout.Key6(ip))
+}
+
+func buildBounds(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
+	var spans4 []layout.Span[uint32]
+	var spans6 []layout.Span[layout.U128]
+	for _, r := range ranges {
+		if r.From().Is4() {
+			spans4 = append(spans4, layout.Span[uint32]{From: layout.Key4(r.From()), To: layout.Key4(r.To())})
+		} else {
+			spans6 = append(spans6, layout.Span[layout.U128]{From: layout.Key6(r.From()), To: layout.Key6(r.To())})
+		}
+	}
+	s := &boundsSet{v4: layout.FromSpans4(spans4), v6: layout.FromSpans6(spans6)}
+	return func(q []netip.Addr) int {
+		hits := 0
+		for _, ip := range q {
+			if s.Contains(ip) {
+				hits++
+			}
+		}
+		return hits
+	}, true
+}
+
+func buildBart(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
+	prefixes, ok := prefixesOf(ranges)
+	if !ok {
+		return nil, false
+	}
+	t := new(bart.Lite)
+	for _, p := range prefixes {
+		t.Insert(p)
+	}
+	return func(q []netip.Addr) int {
+		hits := 0
+		for _, ip := range q {
+			if t.Contains(ip) {
+				hits++
+			}
+		}
+		return hits
+	}, true
+}
+
+func buildNetipds(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
+	prefixes, ok := prefixesOf(ranges)
+	if !ok {
+		return nil, false
+	}
+	var b netipds.PrefixSetBuilder
+	for _, p := range prefixes {
+		if err := b.Add(p); err != nil {
+			panic(err)
+		}
+	}
+	s := b.PrefixSet()
+	return func(q []netip.Addr) int {
+		hits := 0
+		for _, ip := range q {
+			if s.Encompasses(netip.PrefixFrom(ip, ip.BitLen())) {
+				hits++
+			}
+		}
+		return hits
+	}, true
+}
+
+func buildMMDB(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
+	if len(ranges) > maxMMDBRanges {
+		return nil, false
+	}
+	ipVersion := 4
+	if ranges[0].From().Is6() {
+		ipVersion = 6
+	}
+	for _, r := range ranges {
+		// An IPv6 tree holds IPv4 under ::/96, so 0.0.0.1 would be a hit
+		// for a set with ::1. A set of both families gets no MMDB.
+		if r.From().Is6() != ranges[0].From().Is6() {
+			return nil, false
+		}
+	}
+	tree, err := mmdbwriter.New(mmdbwriter.Options{
+		DatabaseType:            "ipset-bench",
+		IPVersion:               ipVersion,
+		IncludeReservedNetworks: true,
+		DisableIPv4Aliasing:     true,
+	})
+	if err != nil {
+		panic(err)
+	}
+	for _, r := range ranges {
+		if err := tree.InsertRange(r.From().AsSlice(), r.To().AsSlice(), mmdbtype.Bool(true)); err != nil {
+			panic(err)
+		}
+	}
+	var buf bytes.Buffer
+	if _, err := tree.WriteTo(&buf); err != nil {
+		panic(err)
+	}
+	db, err := maxminddb.OpenBytes(buf.Bytes())
+	if err != nil {
+		panic(err)
+	}
+	return func(q []netip.Addr) int {
+		hits := 0
+		for _, ip := range q {
+			result := db.Lookup(ip)
+			if err := result.Err(); err != nil {
+				panic(err)
+			}
+			if result.Found() {
+				hits++
+			}
+		}
+		return hits
+	}, true
+}
+
+// prefixesOf returns the prefixes that cover ranges. ok is false if the
+// count is above maxPrefixes.
+func prefixesOf(ranges []netipx.IPRange) (prefixes []netip.Prefix, ok bool) {
+	prefixes = make([]netip.Prefix, 0, len(ranges))
+	for _, r := range ranges {
+		// AppendPrefixes returns nil for a range that is not valid, and
+		// that would drop the prefixes so far.
+		if !r.IsValid() {
+			continue
+		}
+		prefixes = r.AppendPrefixes(prefixes)
+		if len(prefixes) > maxPrefixes {
+			return nil, false
+		}
+	}
+	return prefixes, true
+}
