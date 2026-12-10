@@ -127,8 +127,11 @@ Things that did not help:
 - IPv4 Clustered at 1,000 ranges gained the least, 1.13 times. IPv4 at 1M
   ranges gained 1.2 times. The table (4 MB) and the
   array (8 MB) are both out of the L2 cache at that size.
-- The public `IPSet` type does not exist yet. The benchmark calls the
-  internal layout through a small adapter.
+- The jump column is the internal layout, called through a small adapter.
+  The `public` implementation in the benchmark is the exported `IPSet`. In
+  12 cells (BGP and Clustered, both families, 3 sizes) it was within 2% of
+  the jump column, except IPv6 Clustered at 1M (52.8 ns against 49.2 ns in
+  one pass). Build cost and memory were the same.
 
 ## A new random address on each lookup
 

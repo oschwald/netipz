@@ -12,6 +12,7 @@ import (
 	"github.com/oschwald/maxminddb-golang/v2"
 	"go4.org/netipx"
 
+	"github.com/oschwald/ipset"
 	"github.com/oschwald/ipset/internal/layout"
 )
 
@@ -34,8 +35,9 @@ type impl struct {
 
 var impls = []impl{
 	{"netipx", buildNetipx},
-	{"ipset", buildBounds},
+	{"A-bounds", buildBounds},
 	{"B-jump", buildJump},
+	{"public", buildPublic},
 	{"bart", buildBart},
 	{"netipds", buildNetipds},
 	{"mmdb", buildMMDB},
@@ -61,8 +63,7 @@ func buildNetipx(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
 	}, true
 }
 
-// boundsSet is candidate A: one boundary array per address family. It
-// stands in for the IPSet type until that type exists.
+// boundsSet is candidate A: one boundary array per address family.
 type boundsSet struct {
 	v4 []uint32
 	v6 []layout.U128
@@ -108,6 +109,28 @@ func (s *jumpSet) Contains(ip netip.Addr) bool {
 func buildJump(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
 	b4, b6 := boundsOf(ranges)
 	s := &jumpSet{v4: layout.NewJump4(b4), v6: layout.NewJump6(b6)}
+	return func(q []netip.Addr) int {
+		hits := 0
+		for _, ip := range q {
+			if s.Contains(ip) {
+				hits++
+			}
+		}
+		return hits
+	}, true
+}
+
+// buildPublic builds the exported IPSet, which is what a user of the module
+// gets.
+func buildPublic(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
+	var b ipset.IPSetBuilder
+	for _, r := range ranges {
+		b.AddRange(r)
+	}
+	s, err := b.IPSet()
+	if err != nil {
+		panic(err)
+	}
 	return func(q []netip.Addr) int {
 		hits := 0
 		for _, ip := range q {
