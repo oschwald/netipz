@@ -79,16 +79,8 @@ func (s *boundsSet) Contains(ip netip.Addr) bool {
 }
 
 func buildBounds(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
-	var spans4 []layout.Span[uint32]
-	var spans6 []layout.Span[layout.U128]
-	for _, r := range ranges {
-		if r.From().Is4() {
-			spans4 = append(spans4, layout.Span[uint32]{From: layout.Key4(r.From()), To: layout.Key4(r.To())})
-		} else {
-			spans6 = append(spans6, layout.Span[layout.U128]{From: layout.Key6(r.From()), To: layout.Key6(r.To())})
-		}
-	}
-	s := &boundsSet{v4: layout.FromSpans4(spans4), v6: layout.FromSpans6(spans6)}
+	b4, b6 := boundsOf(ranges)
+	s := &boundsSet{v4: b4, v6: b6}
 	return func(q []netip.Addr) int {
 		hits := 0
 		for _, ip := range q {
@@ -100,20 +92,30 @@ func buildBounds(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
 	}, true
 }
 
-// buildJump builds candidate B. It holds IPv4 only.
-func buildJump(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
-	spans := make([]layout.Span[uint32], 0, len(ranges))
-	for _, r := range ranges {
-		if !r.From().Is4() {
-			return nil, false
-		}
-		spans = append(spans, layout.Span[uint32]{From: layout.Key4(r.From()), To: layout.Key4(r.To())})
+// jumpSet is candidate B: a boundary array with a jump table per address
+// family.
+type jumpSet struct {
+	v4 *layout.Jump4
+	v6 *layout.Jump6
+}
+
+func (s *jumpSet) Contains(ip netip.Addr) bool {
+	if ip.Is4() {
+		return s.v4.Contains(layout.Key4(ip))
 	}
-	j := layout.NewJump4(layout.FromSpans4(spans))
+	if !ip.Is6() || ip.Zone() != "" {
+		return false
+	}
+	return s.v6.Contains(layout.Key6(ip))
+}
+
+func buildJump(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
+	b4, b6 := boundsOf(ranges)
+	s := &jumpSet{v4: layout.NewJump4(b4), v6: layout.NewJump6(b6)}
 	return func(q []netip.Addr) int {
 		hits := 0
 		for _, ip := range q {
-			if ip.Is4() && j.Contains(layout.Key4(ip)) {
+			if s.Contains(ip) {
 				hits++
 			}
 		}
@@ -232,4 +234,18 @@ func prefixesOf(ranges []netipx.IPRange) (prefixes []netip.Prefix, ok bool) {
 		}
 	}
 	return prefixes, true
+}
+
+// boundsOf returns the boundary arrays for ranges, one per address family.
+func boundsOf(ranges []netipx.IPRange) ([]uint32, []layout.U128) {
+	var spans4 []layout.Span[uint32]
+	var spans6 []layout.Span[layout.U128]
+	for _, r := range ranges {
+		if r.From().Is4() {
+			spans4 = append(spans4, layout.Span[uint32]{From: layout.Key4(r.From()), To: layout.Key4(r.To())})
+		} else {
+			spans6 = append(spans6, layout.Span[layout.U128]{From: layout.Key6(r.From()), To: layout.Key6(r.To())})
+		}
+	}
+	return layout.FromSpans4(spans4), layout.FromSpans6(spans6)
 }

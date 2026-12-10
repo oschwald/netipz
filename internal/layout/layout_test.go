@@ -407,3 +407,9 @@ func TestContainsJump4(t *testing.T) {
 		return NewJump4(b).Contains
 	})
 }
+
+func TestContainsJump6(t *testing.T) {
+	testContains6(t, func(b []U128) func(U128) bool {
+		return NewJump6(b).Contains
+	})
+}
