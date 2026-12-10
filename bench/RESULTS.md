@@ -183,3 +183,110 @@ One pass, pinned, `-benchtime 1s`. ns per lookup.
   key conversion and one table read.
 - IPv6 at 1M ranges costs 43 ns here, against 30 ns when the benchmark
   repeats one batch. The repeated batch leaves part of the set in the cache.
+
+## Where netipx could be better
+
+`bench/ops_test.go` holds these benchmarks. One pass each, pinned as above.
+"Ours" is the exported `IPSet`.
+
+### Builder and set operations
+
+IPv4 sets with lengths like a routing table. IPv6 gave the same ranking.
+
+| Operation | n | netipx | ours |
+| --- | ---: | ---: | ---: |
+| Add 1,000 sets of 10 ranges to a builder with n ranges, then build | 1,000 | 2.5 ms | 0.9 ms |
+| | 1M | 373 ms | 9.5 ms |
+| Add 1 address and build again | 1,000 | 0.026 ms | 0.009 ms |
+| | 1M | 46 ms | 8.0 ms |
+| 50 single adds and 50 single removes in turn, then build | 1M | 2,100 ms | 492 ms |
+| Union of 2 sets, per range | 1M | 502 ns | 25 ns |
+| Intersect, per range | 1M | 271 ns | 20 ns |
+| Subtract, per range | 1M | 173 ns | 25 ns |
+| `Overlaps` with a set that shares no address, per range | 1,000 | 11,355 ns | 17 ns |
+| `ContainsPrefix`, per query | 1M | 3.9 ms | 99 ns |
+| `OverlapsPrefix`, per query | 1M | 7.7 ms | 100 ns |
+| `Ranges`, per range | 1,000 | 6.5 ns | 16.7 ns |
+| | 1M | 12.7 ns | 16.3 ns |
+| `Prefixes`, per range | 1M | 49 ns | 50 ns |
+
+- The first row was 14 times slower than netipx before the builder
+  learned to keep the ranges of a small set for one later merge (36 ms and
+  5,049 ms).
+- netipx scans every range for `ContainsRange`, `OverlapsRange` and the
+  prefix forms, and compares every pair of ranges for `Overlaps`. One
+  `Overlaps` call on 2 sets of 100,000 ranges took 110 seconds.
+- `Ranges` is slower than netipx: 1.3 to 2.6 times for IPv4 and 2 to 5
+  times for IPv6 (31 ns per range). netipx stores the ranges and copies
+  them. This package stores integers and makes each address. `Prefixes`
+  is up to 1.4 times slower for the same reason.
+
+### One lookup at a time
+
+In `BenchmarkLatency` the index of each query depends on the result of the
+lookup before it, so the CPU cannot overlap lookups. ns per lookup.
+
+| Set | netipx | ours | bart |
+| --- | ---: | ---: | ---: |
+| IPv4, 1,000 | 62 | 10.6 | 14.9 |
+| IPv4, 100,000 | 118 | 14.3 | 33.8 |
+| IPv4, 1M | 249 | 25.9 | 35.0 |
+| IPv6, 1,000 | 60 | 14.3 | 16.6 |
+| IPv6, 100,000 | 116 | 22.8 | 38.2 |
+| IPv6, 1M | 263 | 40.8 | 67.2 |
+
+A lookup costs about twice what it costs in a batch, and the ranking does
+not change.
+
+### Small sets
+
+ns per lookup, half of the queries in the set.
+
+| Ranges | IPv4 netipx | IPv4 ours | IPv6 netipx | IPv6 ours |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 9.5 | 5.7 | 10.3 | 7.9 |
+| 4 | 17.3 | 4.8 | 17.8 | 8.8 |
+| 16 | 26.5 | 3.9 | 25.5 | 9.2 |
+| 64 | 36.5 | 4.2 | 34.5 | 8.0 |
+| 256 | 46.2 | 4.1 | 45.2 | 6.9 |
+
+### Efficiency cores
+
+The same benchmark on the efficiency cores of this CPU, which are a
+different design (`taskset -c 8-11`). ns per lookup, BGP shape.
+
+| Set | netipx | ours | bart |
+| --- | ---: | ---: | ---: |
+| IPv4, 1,000 | 87 | 7.6 | 16.8 |
+| IPv4, 1M | 320 | 15.3 | 55.6 |
+| IPv6, 1,000 | 81 | 14.3 | 18.3 |
+| IPv6, 1M | 315 | 39.7 | 157.8 |
+
+No other CPU was measured, and no ARM CPU.
+
+### A set made to defeat the jump tables
+
+`nestedRanges` in `bench/ops_test.go` makes a set in which each table has
+one address alone and every other address in one bucket. With no limit the
+tables nested 18 deep for IPv6, and a lookup in a set of 100 addresses took
+95 ns against 38 ns for netipx, with 163 bytes per range.
+
+A lookup now walks at most 3 tables, and the search inside a bucket has no
+branch up to 4,096 boundaries. ns per lookup, and bytes per range:
+
+| Set | netipx | ours | netipx bytes | ours bytes |
+| --- | ---: | ---: | ---: | ---: |
+| IPv4, 100 | 38 | 21 | 49 | 33 |
+| IPv4, 1M | 249 | 12 | 48 | 12 |
+| IPv6, 100 | 38 | 29 | 49 | 56 |
+| IPv6, 1,000 | 60 | 38 | 49 | 48 |
+| IPv6, 100,000 | 117 | 100 | 48 | 48 |
+| IPv6, 1M | 254 | 201 | 48 | 45 |
+
+For this input the lookup is a binary search over integers. It stays
+faster than netipx, by 15% to 45% for IPv6. The 56 bytes per range for
+100 IPv6 addresses is the only measured case above netipx in memory. No
+proof says that this input is the worst one.
+
+The 2 changes made the 24 cells of the first table 3% faster in the
+geometric mean. The largest loss was 4% (IPv4 Singles, 100,000).
