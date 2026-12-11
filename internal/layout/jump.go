@@ -186,6 +186,64 @@ func (j *Jump4) Contains(x uint32) bool {
 	}
 }
 
+// ContainsSpan reports whether every key from from to to is in the set.
+// from must not be above to.
+func (j *Jump4) ContainsSpan(from, to uint32) bool {
+	// b[r] is the first boundary above from. The span is in the set if
+	// from is in a range and that range does not end before to.
+	r := j.Rank(from)
+	return r&1 == 1 && (r == len(j.b) || to < j.b[r])
+}
+
+// OverlapsSpan reports whether any key from from to to is in the set.
+// from must not be above to.
+func (j *Jump4) OverlapsSpan(from, to uint32) bool {
+	// The span overlaps the set if from is in a range or a range starts
+	// at or before to.
+	r := j.Rank(from)
+	return r&1 == 1 || (r < len(j.b) && j.b[r] <= to)
+}
+
+// Rank returns the count of boundaries at or below x. It is Contains with
+// the count and not only its parity, so a change to one goes to both.
+// Contains built on Rank was up to 5% slower.
+func (j *Jump4) Rank(x uint32) int {
+	// A set this small has no table.
+	if len(j.b) < window {
+		return Rank4(j.b, x)
+	}
+	rank := 0
+	for {
+		// A key outside the span of the boundaries does not share their
+		// common prefix, so the table has no bucket for it.
+		if x < j.first {
+			return rank
+		}
+		if x >= j.last {
+			return rank + len(j.b)
+		}
+		h := j.index(x)
+		lo, hi := int(j.offsets[h]), int(j.offsets[h+1])
+		if hi-lo <= window {
+			// The window must not run past the array, so it can start
+			// before the bucket. Each boundary before the bucket is
+			// below x, so the count stays right.
+			start := min(lo, len(j.b)-window)
+			// The top bit of k-b is set if the boundary b is above x.
+			// The Go compiler does not unroll a loop over the window.
+			w, k := (*[4]uint32)(j.b[start:]), uint64(x)
+			above := (k-uint64(w[0]))>>63 + (k-uint64(w[1]))>>63 + (k-uint64(w[2]))>>63 + (k-uint64(w[3]))>>63
+			return rank + start + window - int(above)
+		}
+		rank += lo
+		child := j.child(uint(h))
+		if child == nil {
+			return rank + Rank4(j.b[lo:hi], x)
+		}
+		j = child
+	}
+}
+
 // index returns the table index for k: the bits of k that follow the
 // common prefix.
 func (j *Jump4) index(k uint32) uint32 {
@@ -318,6 +376,50 @@ func (j *Jump6) Contains(x U128) bool {
 		child := j.child(uint(h))
 		if child == nil {
 			return (rank+Rank6(j.b[lo:hi], x))&1 == 1
+		}
+		j = child
+	}
+}
+
+// ContainsSpan reports whether every key from from to to is in the set.
+// from must not be above to.
+func (j *Jump6) ContainsSpan(from, to U128) bool {
+	r := j.Rank(from)
+	return r&1 == 1 && (r == len(j.b) || to.Compare(j.b[r]) < 0)
+}
+
+// OverlapsSpan reports whether any key from from to to is in the set.
+// from must not be above to.
+func (j *Jump6) OverlapsSpan(from, to U128) bool {
+	r := j.Rank(from)
+	return r&1 == 1 || (r < len(j.b) && to.Compare(j.b[r]) >= 0)
+}
+
+// Rank returns the count of boundaries at or below x.
+func (j *Jump6) Rank(x U128) int {
+	if len(j.b) < window {
+		return Rank6(j.b, x)
+	}
+	rank := 0
+	for {
+		if above6(j.first, x) == 1 {
+			return rank
+		}
+		if above6(j.last, x) == 0 {
+			return rank + len(j.b)
+		}
+		h := j.index(x)
+		lo, hi := int(j.offsets[h]), int(j.offsets[h+1])
+		if hi-lo <= window {
+			start := min(lo, len(j.b)-window)
+			w := (*[4]U128)(j.b[start:])
+			above := above6(w[0], x) + above6(w[1], x) + above6(w[2], x) + above6(w[3], x)
+			return rank + start + window - above
+		}
+		rank += lo
+		child := j.child(uint(h))
+		if child == nil {
+			return rank + Rank6(j.b[lo:hi], x)
 		}
 		j = child
 	}

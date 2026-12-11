@@ -141,8 +141,8 @@ func TestSpanQueries4(t *testing.T) {
 		want     bool
 	}{{10, 40, true}, {10, 41, false}, {41, 49, false}, {50, 50, true}, {40, 50, false}}
 	for _, tt := range contains {
-		if got := ContainsSpan4(b, tt.from, tt.to); got != tt.want {
-			t.Errorf("ContainsSpan4(%d, %d) = %v", tt.from, tt.to, got)
+		if got := NewJump4(b).ContainsSpan(tt.from, tt.to); got != tt.want {
+			t.Errorf("ContainsSpan(%d, %d) = %v", tt.from, tt.to, got)
 		}
 	}
 	overlaps := []struct {
@@ -150,27 +150,27 @@ func TestSpanQueries4(t *testing.T) {
 		want     bool
 	}{{41, 49, false}, {40, 45, true}, {0, 9, false}, {0, 10, true}, {0, max32, true}, {52, max32, false}}
 	for _, tt := range overlaps {
-		if got := OverlapsSpan4(b, tt.from, tt.to); got != tt.want {
-			t.Errorf("OverlapsSpan4(%d, %d) = %v", tt.from, tt.to, got)
+		if got := NewJump4(b).OverlapsSpan(tt.from, tt.to); got != tt.want {
+			t.Errorf("OverlapsSpan(%d, %d) = %v", tt.from, tt.to, got)
 		}
 	}
-	if !ContainsSpan4([]uint32{0}, 0, max32) {
+	if !NewJump4([]uint32{0}).ContainsSpan(0, max32) {
 		t.Error("the full set must contain the full span")
 	}
 }
 
 func TestSpanQueries6(t *testing.T) {
 	b := []U128{{0, 10}, {1, 41}}
-	if !ContainsSpan6(b, U128{0, 10}, U128{1, 40}) {
-		t.Error("ContainsSpan6 must be true for the exact range")
+	if !NewJump6(b).ContainsSpan(U128{0, 10}, U128{1, 40}) {
+		t.Error("ContainsSpan must be true for the exact range")
 	}
-	if ContainsSpan6(b, U128{0, 10}, U128{1, 41}) {
-		t.Error("ContainsSpan6 must be false one past the range")
+	if NewJump6(b).ContainsSpan(U128{0, 10}, U128{1, 41}) {
+		t.Error("ContainsSpan must be false one past the range")
 	}
-	if !OverlapsSpan6(b, U128{1, 40}, max128) {
+	if !NewJump6(b).OverlapsSpan(U128{1, 40}, max128) {
 		t.Error("OverlapsSpan6 must be true at the last key of the range")
 	}
-	if OverlapsSpan6(b, U128{1, 41}, max128) {
+	if NewJump6(b).OverlapsSpan(U128{1, 41}, max128) {
 		t.Error("OverlapsSpan6 must be false after the range")
 	}
 }
@@ -304,13 +304,27 @@ func TestContainsA6(t *testing.T) {
 
 func TestContainsJump4(t *testing.T) {
 	testContains4(t, func(b []uint32) func(uint32) bool {
-		return NewJump4(b).Contains
+		j := NewJump4(b)
+		return func(x uint32) bool {
+			// The range queries need the count, not only its parity.
+			if got, want := j.Rank(x), Rank4(b, x); got != want {
+				t.Errorf("Rank(%v) = %d, want %d", x, got, want)
+			}
+			return j.Contains(x)
+		}
 	})
 }
 
 func TestContainsJump6(t *testing.T) {
 	testContains6(t, func(b []U128) func(U128) bool {
-		return NewJump6(b).Contains
+		j := NewJump6(b)
+		return func(x U128) bool {
+			// The range queries need the count, not only its parity.
+			if got, want := j.Rank(x), Rank6(b, x); got != want {
+				t.Errorf("Rank(%v) = %d, want %d", x, got, want)
+			}
+			return j.Contains(x)
+		}
 	})
 }
 

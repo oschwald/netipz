@@ -110,15 +110,21 @@ func (s *IPSet) ContainsRange(r IPRange) bool {
 	}
 	if r.from.Is4() {
 		sp := span4(r)
-		return layout.ContainsSpan4(s.v4.Bounds(), sp.From, sp.To)
+		return s.v4.ContainsSpan(sp.From, sp.To)
 	}
 	sp := span6(r)
-	return layout.ContainsSpan6(s.v6.Bounds(), sp.From, sp.To)
+	return s.v6.ContainsSpan(sp.From, sp.To)
 }
 
 // ContainsPrefix reports whether every address of p is in s.
 func (s *IPSet) ContainsPrefix(p netip.Prefix) bool {
-	return s.ContainsRange(RangeOfPrefix(p))
+	if !p.IsValid() {
+		return false
+	}
+	if p.Addr().Is4() {
+		return s.v4.ContainsSpan(prefixKeys4(p))
+	}
+	return s.v6.ContainsSpan(prefixKeys6(p))
 }
 
 // Overlaps reports whether s and b share an address.
@@ -139,15 +145,21 @@ func (s *IPSet) OverlapsRange(r IPRange) bool {
 	}
 	if r.from.Is4() {
 		sp := span4(r)
-		return layout.OverlapsSpan4(s.v4.Bounds(), sp.From, sp.To)
+		return s.v4.OverlapsSpan(sp.From, sp.To)
 	}
 	sp := span6(r)
-	return layout.OverlapsSpan6(s.v6.Bounds(), sp.From, sp.To)
+	return s.v6.OverlapsSpan(sp.From, sp.To)
 }
 
 // OverlapsPrefix reports whether at least one address of p is in s.
 func (s *IPSet) OverlapsPrefix(p netip.Prefix) bool {
-	return s.OverlapsRange(RangeOfPrefix(p))
+	if !p.IsValid() {
+		return false
+	}
+	if p.Addr().Is4() {
+		return s.v4.OverlapsSpan(prefixKeys4(p))
+	}
+	return s.v6.OverlapsSpan(prefixKeys6(p))
 }
 
 // RemoveFreePrefix takes a prefix of length bitLen out of s. It returns the
@@ -206,24 +218,33 @@ func (s *IPSet) RemoveFreePrefix(bitLen uint8) (p netip.Prefix, newSet *IPSet, o
 
 // without returns s with every address of p taken out. p must be valid.
 func (s *IPSet) without(p netip.Prefix) *IPSet {
-	ip, hostBits := p.Addr(), p.Addr().BitLen()-p.Bits()
-	if ip.Is4() {
-		from := layout.Key4(ip)
-		cut := layout.FromSpans4([]layout.Span[uint32]{{From: from, To: from | (uint32(1)<<hostBits - 1)}})
+	if p.Addr().Is4() {
+		from, to := prefixKeys4(p)
+		cut := layout.FromSpans4([]layout.Span[uint32]{{From: from, To: to}})
 		v4 := layout.Merge4(s.v4.Bounds(), cut, layout.Subtract)
 		return &IPSet{v4: *layout.NewJump4(v4), v6: s.v6}
 	}
-	from := layout.Key6(ip)
-	to := from
-	if hostBits >= 64 {
-		to.Hi |= uint64(1)<<(hostBits-64) - 1
-		to.Lo = ^uint64(0)
-	} else {
-		to.Lo |= uint64(1)<<hostBits - 1
-	}
+	from, to := prefixKeys6(p)
 	cut := layout.FromSpans6([]layout.Span[layout.U128]{{From: from, To: to}})
 	v6 := layout.Merge6(s.v6.Bounds(), cut, layout.Subtract)
 	return &IPSet{v4: s.v4, v6: *layout.NewJump6(v6)}
+}
+
+// prefixKeys4 returns the first and the last key of p. p must be a valid
+// IPv4 prefix. The keys come from integer math. A prefix that goes to a
+// range of two Addr values and back to keys takes twice the time.
+func prefixKeys4(p netip.Prefix) (from, to uint32) {
+	host := uint32(1)<<(32-p.Bits()) - 1
+	from = layout.Key4(p.Addr()) &^ host
+	return from, from | host
+}
+
+// prefixKeys6 is prefixKeys4 for an IPv6 prefix.
+func prefixKeys6(p netip.Prefix) (from, to layout.U128) {
+	host := lowBits(128 - p.Bits())
+	k := layout.Key6(p.Addr())
+	from = layout.U128{Hi: k.Hi &^ host.Hi, Lo: k.Lo &^ host.Lo}
+	return from, or128(from, host)
 }
 
 func newIPSet(v4 []uint32, v6 []layout.U128) *IPSet {
