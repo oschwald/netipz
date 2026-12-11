@@ -375,6 +375,13 @@ func ComparePrefix(a, b netip.Prefix) int {
 	return a.Addr().Compare(b.Addr())
 }
 
+// nextOfInvalid returns what netipx gives for the address after an Addr
+// that is not valid: it counts in the 16 bytes of the Addr. The code is
+// not in AddrNext, where it made the call for a valid Addr slower.
+func nextOfInvalid(ip netip.Addr) netip.Addr {
+	return netip.AddrFrom16(ip.As16()).Next()
+}
+
 // keys returns the ends of r as integers. r must be valid. An IPv4 address
 // is in the low 32 bits.
 func (r IPRange) keys() (from, to layout.U128) {
@@ -382,13 +389,6 @@ func (r IPRange) keys() (from, to layout.U128) {
 		return layout.U128{Lo: uint64(layout.Key4(r.from))}, layout.U128{Lo: uint64(layout.Key4(r.to))}
 	}
 	return layout.Key6(r.from), layout.Key6(r.to)
-}
-
-// nextOfInvalid returns what netipx gives for the address after an Addr
-// that is not valid: it counts in the 16 bytes of the Addr. The code is
-// not in AddrNext, where it made the call for a valid Addr slower.
-func nextOfInvalid(ip netip.Addr) netip.Addr {
-	return netip.AddrFrom16(ip.As16()).Next()
 }
 
 // appendPrefixes appends the prefixes that cover exactly the keys from next

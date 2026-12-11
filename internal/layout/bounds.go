@@ -137,23 +137,6 @@ func Overlaps4(a, b []uint32) bool { return overlaps(a, b, &ops4) }
 // Overlaps6 is Overlaps4 for IPv6 keys.
 func Overlaps6(a, b []U128) bool { return overlaps(a, b, &ops6) }
 
-// branchFreeMax6 is the longest array that Rank6 searches with no branch.
-const branchFreeMax6 = 4096
-
-// rank6Branching is Rank6 with a branch on each comparison.
-func rank6Branching(b []U128, x U128) int {
-	lo, hi := 0, len(b)
-	for lo < hi {
-		m := int(uint(lo+hi) >> 1)
-		if b[m].Hi < x.Hi || (b[m].Hi == x.Hi && b[m].Lo <= x.Lo) {
-			lo = m + 1
-		} else {
-			hi = m
-		}
-	}
-	return lo
-}
-
 func fromSpans[K any](spans []Span[K], ops *keyOps[K]) []K {
 	slices.SortFunc(spans, func(a, b Span[K]) int { return ops.compare(a.From, b.From) })
 
@@ -188,6 +171,23 @@ func toSpans[K any](b []K, ops *keyOps[K]) []Span[K] {
 		out = append(out, Span[K]{b[len(b)-1], ops.highest})
 	}
 	return out
+}
+
+// branchFreeMax6 is the longest array that Rank6 searches with no branch.
+const branchFreeMax6 = 4096
+
+// rank6Branching is Rank6 with a branch on each comparison.
+func rank6Branching(b []U128, x U128) int {
+	lo, hi := 0, len(b)
+	for lo < hi {
+		m := int(uint(lo+hi) >> 1)
+		if b[m].Hi < x.Hi || (b[m].Hi == x.Hi && b[m].Lo <= x.Lo) {
+			lo = m + 1
+		} else {
+			hi = m
+		}
+	}
+	return lo
 }
 
 func merge[K any](a, b []K, op Op, ops *keyOps[K]) []K {

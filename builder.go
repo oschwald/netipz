@@ -124,24 +124,6 @@ func (b *IPSetBuilder) IPSet() (*IPSet, error) {
 	return newIPSet(b.v4, b.v6), err
 }
 
-// flush applies the pending ranges to v4 and v6. It drops the pending
-// arrays, so a copy of the builder made after a build shares no memory that
-// a later change writes to.
-func (b *IPSetBuilder) flush() {
-	op := layout.Union
-	if b.pendingRemove {
-		op = layout.Subtract
-	}
-	if len(b.pending4) > 0 {
-		b.v4 = apply4(b.v4, layout.FromSpans4(b.pending4), op)
-		b.pending4 = nil
-	}
-	if len(b.pending6) > 0 {
-		b.v6 = apply6(b.v6, layout.FromSpans6(b.pending6), op)
-		b.pending6 = nil
-	}
-}
-
 // changeAddr puts ip in the set, or takes it out if remove is true.
 func (b *IPSetBuilder) changeAddr(ip netip.Addr, remove bool) {
 	if !ip.IsValid() {
@@ -214,6 +196,24 @@ func (b *IPSetBuilder) merge(set *IPSet, op layout.Op) {
 // smallSetFactor sets which sets the builder merges later. A set must be
 // this many times smaller than the set of the builder.
 const smallSetFactor = 16
+
+// flush applies the pending ranges to v4 and v6. It drops the pending
+// arrays, so a copy of the builder made after a build shares no memory that
+// a later change writes to.
+func (b *IPSetBuilder) flush() {
+	op := layout.Union
+	if b.pendingRemove {
+		op = layout.Subtract
+	}
+	if len(b.pending4) > 0 {
+		b.v4 = apply4(b.v4, layout.FromSpans4(b.pending4), op)
+		b.pending4 = nil
+	}
+	if len(b.pending6) > 0 {
+		b.v6 = apply6(b.v6, layout.FromSpans6(b.pending6), op)
+		b.pending6 = nil
+	}
+}
 
 // apply4 returns a op b. It does not run a merge if one side is empty.
 func apply4(a, b []uint32, op layout.Op) []uint32 {

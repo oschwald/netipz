@@ -431,6 +431,36 @@ func TestJumpDepthLimit(t *testing.T) {
 	}
 }
 
+// Rank6 has one search for short arrays and one for long arrays. This test
+// checks both against a count over the whole array, at lengths on each
+// side of the limit.
+func TestRank6BothSearches(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 8))
+	for _, n := range []int{0, 1, 2, 3, 63, 64, branchFreeMax6 - 1, branchFreeMax6, branchFreeMax6 + 1, 3 * branchFreeMax6} {
+		b := make([]U128, n)
+		for i := range b {
+			b[i] = U128{rng.Uint64N(8), rng.Uint64()}
+		}
+		slices.SortFunc(b, U128.Compare)
+		b = slices.Compact(b)
+		probes := []U128{{}, max128}
+		for _, k := range b {
+			probes = append(probes, k, U128{k.Hi, k.Lo + 1}, U128{k.Hi, k.Lo - 1})
+		}
+		for _, x := range probes {
+			want := 0
+			for _, k := range b {
+				if k.Compare(x) <= 0 {
+					want++
+				}
+			}
+			if got := Rank6(b, x); got != want {
+				t.Fatalf("n=%d: Rank6(%v) = %d, want %d", n, x, got, want)
+			}
+		}
+	}
+}
+
 // testContains4 checks contains against a linear scan for a fixed list of
 // boundary arrays. For each array it probes every boundary, both neighbors
 // of every boundary, 0, and the highest key.
@@ -617,34 +647,4 @@ func depth6(j *Jump6) int {
 		deepest = max(deepest, depth6(&j.kids.tables[i]))
 	}
 	return 1 + deepest
-}
-
-// Rank6 has one search for short arrays and one for long arrays. This test
-// checks both against a count over the whole array, at lengths on each
-// side of the limit.
-func TestRank6BothSearches(t *testing.T) {
-	rng := rand.New(rand.NewPCG(7, 8))
-	for _, n := range []int{0, 1, 2, 3, 63, 64, branchFreeMax6 - 1, branchFreeMax6, branchFreeMax6 + 1, 3 * branchFreeMax6} {
-		b := make([]U128, n)
-		for i := range b {
-			b[i] = U128{rng.Uint64N(8), rng.Uint64()}
-		}
-		slices.SortFunc(b, U128.Compare)
-		b = slices.Compact(b)
-		probes := []U128{{}, max128}
-		for _, k := range b {
-			probes = append(probes, k, U128{k.Hi, k.Lo + 1}, U128{k.Hi, k.Lo - 1})
-		}
-		for _, x := range probes {
-			want := 0
-			for _, k := range b {
-				if k.Compare(x) <= 0 {
-					want++
-				}
-			}
-			if got := Rank6(b, x); got != want {
-				t.Fatalf("n=%d: Rank6(%v) = %d, want %d", n, x, got, want)
-			}
-		}
-	}
 }

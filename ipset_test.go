@@ -431,50 +431,6 @@ func TestRemoveFreePrefix(t *testing.T) {
 	}
 }
 
-func build(t *testing.T, b *IPSetBuilder) *IPSet {
-	t.Helper()
-	s, err := b.IPSet()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
-}
-
-func wantRanges(t *testing.T, s *IPSet, want ...string) {
-	t.Helper()
-	got := []string{}
-	for _, r := range s.Ranges() {
-		got = append(got, r.String())
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("got ranges %v, want %v", got, want)
-	}
-}
-
-func wantPrefixes(t *testing.T, s *IPSet, want ...string) {
-	t.Helper()
-	got := []string{}
-	for _, p := range s.Prefixes() {
-		got = append(got, p.String())
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("got prefixes %v, want %v", got, want)
-	}
-}
-
-func setOf(t *testing.T, prefixes ...string) *IPSet {
-	t.Helper()
-	var b IPSetBuilder
-	for _, p := range prefixes {
-		b.AddPrefix(pfx(p))
-	}
-	return build(t, &b)
-}
-
-func addr(s string) netip.Addr  { return netip.MustParseAddr(s) }
-func pfx(s string) netip.Prefix { return netip.MustParsePrefix(s) }
-func rng(s string) IPRange      { return MustParseIPRange(s) }
-
 // A prefix length above the length of the address gives a prefix that is
 // not valid and a copy of s. netipx does the same.
 func TestRemoveFreePrefixLengthOutOfRange(t *testing.T) {
@@ -507,3 +463,47 @@ func TestRangesOfLargeIPv6Set(t *testing.T) {
 		t.Errorf("got %d ranges that differ from the %d that went in", len(got), len(want))
 	}
 }
+
+func build(t *testing.T, b *IPSetBuilder) *IPSet {
+	t.Helper()
+	s, err := b.IPSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func wantRanges(t *testing.T, s *IPSet, want ...string) {
+	t.Helper()
+	got := []string{}
+	for _, r := range s.Ranges() {
+		got = append(got, r.String())
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got ranges %v, want %v", got, want)
+	}
+}
+
+func setOf(t *testing.T, prefixes ...string) *IPSet {
+	t.Helper()
+	var b IPSetBuilder
+	for _, p := range prefixes {
+		b.AddPrefix(pfx(p))
+	}
+	return build(t, &b)
+}
+
+func wantPrefixes(t *testing.T, s *IPSet, want ...string) {
+	t.Helper()
+	got := []string{}
+	for _, p := range s.Prefixes() {
+		got = append(got, p.String())
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got prefixes %v, want %v", got, want)
+	}
+}
+
+func addr(s string) netip.Addr  { return netip.MustParseAddr(s) }
+func pfx(s string) netip.Prefix { return netip.MustParsePrefix(s) }
+func rng(s string) IPRange      { return MustParseIPRange(s) }

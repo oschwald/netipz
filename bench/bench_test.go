@@ -139,6 +139,16 @@ func BenchmarkBuild(b *testing.B) {
 	}
 }
 
+func TestBoundsOfSkipsInvalidRanges(t *testing.T) {
+	v4, v6 := boundsOf([]netipx.IPRange{
+		{},
+		netipx.IPRangeFrom(netip.MustParseAddr("10.0.0.9"), netip.MustParseAddr("10.0.0.1")),
+	})
+	if len(v4) != 0 || len(v6) != 0 {
+		t.Errorf("got %v and %v, want no boundaries", v4, v6)
+	}
+}
+
 func inputCells() []inputCell {
 	sizes := []int{1000, 100_000, 1_000_000}
 	fams := []gen.Family{gen.V4, gen.V6}
@@ -193,14 +203,4 @@ func builtRanges(ranges []netipx.IPRange) int {
 		panic(err)
 	}
 	return len(s.Ranges())
-}
-
-func TestBoundsOfSkipsInvalidRanges(t *testing.T) {
-	v4, v6 := boundsOf([]netipx.IPRange{
-		{},
-		netipx.IPRangeFrom(netip.MustParseAddr("10.0.0.9"), netip.MustParseAddr("10.0.0.1")),
-	})
-	if len(v4) != 0 || len(v6) != 0 {
-		t.Errorf("got %v and %v, want no boundaries", v4, v6)
-	}
 }
