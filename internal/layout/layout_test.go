@@ -532,6 +532,14 @@ func testContains6(t *testing.T, build func(b []U128) (contains func(U128) bool)
 		sameTopBits = append(sameTopBits, Span[U128]{k, k})
 	}
 
+	// The keys share 60 bits, so the index bits of the table are the low
+	// 4 bits of the high word and the top bits of the low word.
+	acrossWords := make([]Span[U128], 1000)
+	for i := range acrossWords {
+		k := U128{0x20010db800000000 | rng.Uint64N(16), rng.Uint64()}
+		acrossWords[i] = Span[U128]{k, k}
+	}
+
 	var clusters []Span[U128]
 	for range 150 {
 		hi := rng.Uint64()
@@ -549,6 +557,7 @@ func testContains6(t *testing.T, build func(b []U128) (contains func(U128) bool)
 		"one range":    {{0, 10}, {0, 41}},
 		"open end":     {{math.MaxUint64, 5}},
 		"across hi":    {{0, math.MaxUint64}, {1, 1}},
+		"across words": FromSpans6(acrossWords),
 		"highest only": {max128},
 		"spread":       FromSpans6(spread),
 		"dense":        FromSpans6(dense),

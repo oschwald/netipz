@@ -33,7 +33,8 @@ const (
 	bucketBits = 1
 	// maxTableBits caps one jump table at 2^maxTableBits buckets.
 	maxTableBits = 24
-	// window is the count of boundaries in a window.
+	// window is the count of boundaries in a window. Contains has the 4
+	// comparisons written out, so it changes with this number.
 	window = 4
 	// maxBucket is the most boundaries in a bucket with no jump table of
 	// its own. A lookup searches a bucket that is longer than the window
@@ -88,6 +89,10 @@ func (j *Jump4) init(b []uint32, depth int) {
 		return
 	}
 	j.b = b
+	// Contains searches an array shorter than a window with no table.
+	if len(b) < window {
+		return
+	}
 	j.first, j.last = b[0], b[len(b)-1]
 	prefixBits := bits.LeadingZeros32(j.first ^ j.last)
 	tableBits := tableBitsFor(len(b), 32-prefixBits)
@@ -143,11 +148,15 @@ func (j *Jump4) Bounds() []uint32 { return j.b }
 
 // Contains reports whether x is in the set.
 func (j *Jump4) Contains(x uint32) bool {
+	// A set this small has no table.
+	if len(j.b) < window {
+		return Rank4(j.b, x)&1 == 1
+	}
 	rank := 0
 	for {
 		// A key outside the span of the boundaries does not share their
 		// common prefix, so the table has no bucket for it.
-		if len(j.b) == 0 || x < j.first {
+		if x < j.first {
 			return rank&1 == 1
 		}
 		if x >= j.last {
@@ -155,14 +164,20 @@ func (j *Jump4) Contains(x uint32) bool {
 		}
 		h := j.index(x)
 		lo, hi := int(j.offsets[h]), int(j.offsets[h+1])
-		rank += lo
-		if hi-lo <= window && lo+window <= len(j.b) {
-			above := 0
-			for _, k := range (*[window]uint32)(j.b[lo:]) {
-				above += int((uint64(x) - uint64(k)) >> 63)
-			}
-			return (rank+window-above)&1 == 1
+		if hi-lo <= window {
+			// The window must not run past the array, so it can start
+			// before the bucket. Each boundary before the bucket is
+			// below x, so the count stays right.
+			start := min(lo, len(j.b)-window)
+			// The top bit of k-b is set if the boundary b is above x.
+			// The window has an even count of boundaries, so the count
+			// above x is odd if the count at or below x is odd. The Go
+			// compiler does not unroll a loop over the window.
+			w, k := (*[4]uint32)(j.b[start:]), uint64(x)
+			above := (k - uint64(w[0])) ^ (k - uint64(w[1])) ^ (k - uint64(w[2])) ^ (k - uint64(w[3]))
+			return (uint64(rank+start)^above>>63)&1 == 1
 		}
+		rank += lo
 		child := j.child(uint(h))
 		if child == nil {
 			return (rank+Rank4(j.b[lo:hi], x))&1 == 1
@@ -174,7 +189,10 @@ func (j *Jump4) Contains(x uint32) bool {
 // index returns the table index for k: the bits of k that follow the
 // common prefix.
 func (j *Jump4) index(k uint32) uint32 {
-	return k << j.prefixBits >> j.indexShift
+	// A table has at least 4 boundaries, so both counts are below 32.
+	// The masks tell the compiler that, and it leaves out the code for
+	// a shift by 32 or more.
+	return k << (j.prefixBits & 31) >> (j.indexShift & 31)
 }
 
 // child returns the table for bucket h, or nil if the bucket has none.
@@ -215,6 +233,9 @@ func (j *Jump6) init(b []U128, depth int) {
 		return
 	}
 	j.b = b
+	if len(b) < window {
+		return
+	}
 	j.first, j.last = b[0], b[len(b)-1]
 	prefixBits := commonPrefix6(j.first, j.last)
 	tableBits := tableBitsFor(len(b), 128-prefixBits)
@@ -270,9 +291,13 @@ func (j *Jump6) Bounds() []U128 { return j.b }
 
 // Contains reports whether x is in the set.
 func (j *Jump6) Contains(x U128) bool {
+	// A set this small has no table.
+	if len(j.b) < window {
+		return Rank6(j.b, x)&1 == 1
+	}
 	rank := 0
 	for {
-		if len(j.b) == 0 || above6(j.first, x) == 1 {
+		if above6(j.first, x) == 1 {
 			return rank&1 == 1
 		}
 		if above6(j.last, x) == 0 {
@@ -280,14 +305,16 @@ func (j *Jump6) Contains(x U128) bool {
 		}
 		h := j.index(x)
 		lo, hi := int(j.offsets[h]), int(j.offsets[h+1])
-		rank += lo
-		if hi-lo <= window && lo+window <= len(j.b) {
-			above := 0
-			for _, k := range (*[window]U128)(j.b[lo:]) {
-				above += above6(k, x)
-			}
-			return (rank+window-above)&1 == 1
+		if hi-lo <= window {
+			// The window must not run past the array, so it can start
+			// before the bucket. Each boundary before the bucket is
+			// below x, so the count stays right.
+			start := min(lo, len(j.b)-window)
+			w := (*[4]U128)(j.b[start:])
+			above := above6(w[0], x) ^ above6(w[1], x) ^ above6(w[2], x) ^ above6(w[3], x)
+			return ((rank+start)^above)&1 == 1
 		}
+		rank += lo
 		child := j.child(uint(h))
 		if child == nil {
 			return (rank+Rank6(j.b[lo:hi], x))&1 == 1
@@ -297,11 +324,18 @@ func (j *Jump6) Contains(x U128) bool {
 }
 
 func (j *Jump6) index(k U128) uint64 {
-	p := j.prefixBits
-	if p < 64 {
-		return (k.Hi<<p | k.Lo>>(64-p)) >> j.indexShift
+	// A table has at least 4 boundaries, so s is below 64, and so is each
+	// shift count below. The masks tell the compiler that, and it leaves
+	// out the code for a shift by 64 or more.
+	p, s := j.prefixBits, j.indexShift&63
+	// The index bits are all in the high word. This is the usual case.
+	if p <= s {
+		return k.Hi << (p & 63) >> s
 	}
-	return k.Lo << (p - 64) >> j.indexShift
+	if p < 64 {
+		return (k.Hi<<(p&63) | k.Lo>>((64-p)&63)) >> s
+	}
+	return k.Lo << ((p - 64) & 63) >> s
 }
 
 // child returns the table for bucket h, or nil if the bucket has none.
