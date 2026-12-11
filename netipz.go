@@ -249,13 +249,20 @@ func MustParseIPRange(s string) IPRange {
 	return r
 }
 
+// maxRangeText is the length of the longest text form of a range with no
+// zone. A longer text makes append allocate.
+const maxRangeText = len("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")
+
 // String returns r in the form that ParseIPRange takes. It returns
 // "zero IPRange" if an address of r is not valid, and "invalid IPRange" if
 // r is not valid for another reason.
 func (r IPRange) String() string {
 	switch {
 	case r.IsValid():
-		return r.from.String() + "-" + r.to.String()
+		// The text goes to the stack first, so the result is one
+		// allocation and not three.
+		var buf [maxRangeText]byte
+		return string(r.AppendTo(buf[:0]))
 	case !r.from.IsValid() || !r.to.IsValid():
 		return "zero IPRange"
 	}
@@ -279,7 +286,7 @@ func (r IPRange) AppendTo(b []byte) []byte {
 func (r IPRange) MarshalText() ([]byte, error) {
 	// The text goes to the stack first, so the result is one allocation
 	// of the right size.
-	var buf [len("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")]byte
+	var buf [maxRangeText]byte
 	return append([]byte{}, r.AppendTo(buf[:0])...), nil
 }
 
