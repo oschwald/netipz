@@ -82,67 +82,6 @@ func NewJump4(b []uint32) *Jump4 {
 	return j
 }
 
-func (j *Jump4) init(b []uint32, depth int) {
-	// An empty array has no table. Contains looks at the length first.
-	// The array itself goes too, so that every empty table is the same.
-	if len(b) == 0 {
-		return
-	}
-	j.b = b
-	// Contains searches an array shorter than a window with no table.
-	if len(b) < window {
-		return
-	}
-	j.first, j.last = b[0], b[len(b)-1]
-	prefixBits := bits.LeadingZeros32(j.first ^ j.last)
-	tableBits := tableBitsFor(len(b), 32-prefixBits)
-	j.prefixBits = uint8(prefixBits)
-	j.indexShift = uint8(32 - tableBits)
-
-	j.offsets = make([]uint32, 1<<tableBits+1)
-	for _, k := range b {
-		j.offsets[j.index(k)+1]++
-	}
-	for h := 1; h < len(j.offsets); h++ {
-		j.offsets[h] += j.offsets[h-1]
-	}
-
-	// With a table of one bucket, a child would get the same boundaries as
-	// this table and the recursion would not end.
-	if tableBits == 0 || depth == maxDepth {
-		return
-	}
-	buckets := len(j.offsets) - 1
-	children := 0
-	for h := range buckets {
-		if j.offsets[h+1]-j.offsets[h] > maxBucket {
-			children++
-		}
-	}
-	if children == 0 {
-		return
-	}
-	words := (buckets + 63) / 64
-	k := &kids[Jump4]{
-		tables: make([]Jump4, 0, children),
-		bits:   make([]uint64, words),
-		rank:   make([]uint32, words),
-	}
-	for h := range buckets {
-		if h&63 == 0 {
-			k.rank[h>>6] = uint32(len(k.tables))
-		}
-		lo, hi := j.offsets[h], j.offsets[h+1]
-		if hi-lo <= maxBucket {
-			continue
-		}
-		k.bits[h>>6] |= 1 << (h & 63)
-		k.tables = k.tables[:len(k.tables)+1]
-		k.tables[len(k.tables)-1].init(b[lo:hi], depth+1)
-	}
-	j.kids = k
-}
-
 // Bounds returns the boundary array of j. The caller must not change it.
 func (j *Jump4) Bounds() []uint32 { return j.b }
 
@@ -244,6 +183,67 @@ func (j *Jump4) Rank(x uint32) int {
 	}
 }
 
+func (j *Jump4) init(b []uint32, depth int) {
+	// An empty array has no table. Contains looks at the length first.
+	// The array itself goes too, so that every empty table is the same.
+	if len(b) == 0 {
+		return
+	}
+	j.b = b
+	// Contains searches an array shorter than a window with no table.
+	if len(b) < window {
+		return
+	}
+	j.first, j.last = b[0], b[len(b)-1]
+	prefixBits := bits.LeadingZeros32(j.first ^ j.last)
+	tableBits := tableBitsFor(len(b), 32-prefixBits)
+	j.prefixBits = uint8(prefixBits)
+	j.indexShift = uint8(32 - tableBits)
+
+	j.offsets = make([]uint32, 1<<tableBits+1)
+	for _, k := range b {
+		j.offsets[j.index(k)+1]++
+	}
+	for h := 1; h < len(j.offsets); h++ {
+		j.offsets[h] += j.offsets[h-1]
+	}
+
+	// With a table of one bucket, a child would get the same boundaries as
+	// this table and the recursion would not end.
+	if tableBits == 0 || depth == maxDepth {
+		return
+	}
+	buckets := len(j.offsets) - 1
+	children := 0
+	for h := range buckets {
+		if j.offsets[h+1]-j.offsets[h] > maxBucket {
+			children++
+		}
+	}
+	if children == 0 {
+		return
+	}
+	words := (buckets + 63) / 64
+	k := &kids[Jump4]{
+		tables: make([]Jump4, 0, children),
+		bits:   make([]uint64, words),
+		rank:   make([]uint32, words),
+	}
+	for h := range buckets {
+		if h&63 == 0 {
+			k.rank[h>>6] = uint32(len(k.tables))
+		}
+		lo, hi := j.offsets[h], j.offsets[h+1]
+		if hi-lo <= maxBucket {
+			continue
+		}
+		k.bits[h>>6] |= 1 << (h & 63)
+		k.tables = k.tables[:len(k.tables)+1]
+		k.tables[len(k.tables)-1].init(b[lo:hi], depth+1)
+	}
+	j.kids = k
+}
+
 // index returns the table index for k: the bits of k that follow the
 // common prefix.
 func (j *Jump4) index(k uint32) uint32 {
@@ -284,64 +284,6 @@ func NewJump6(b []U128) *Jump6 {
 	j := new(Jump6)
 	j.init(b, 1)
 	return j
-}
-
-func (j *Jump6) init(b []U128, depth int) {
-	if len(b) == 0 {
-		return
-	}
-	j.b = b
-	if len(b) < window {
-		return
-	}
-	j.first, j.last = b[0], b[len(b)-1]
-	prefixBits := commonPrefix6(j.first, j.last)
-	tableBits := tableBitsFor(len(b), 128-prefixBits)
-	j.prefixBits = uint8(prefixBits)
-	j.indexShift = uint8(64 - tableBits)
-
-	j.offsets = make([]uint32, 1<<tableBits+1)
-	for _, k := range b {
-		j.offsets[j.index(k)+1]++
-	}
-	for h := 1; h < len(j.offsets); h++ {
-		j.offsets[h] += j.offsets[h-1]
-	}
-
-	// With a table of one bucket, a child would get the same boundaries as
-	// this table and the recursion would not end.
-	if tableBits == 0 || depth == maxDepth {
-		return
-	}
-	buckets := len(j.offsets) - 1
-	children := 0
-	for h := range buckets {
-		if j.offsets[h+1]-j.offsets[h] > maxBucket {
-			children++
-		}
-	}
-	if children == 0 {
-		return
-	}
-	words := (buckets + 63) / 64
-	k := &kids[Jump6]{
-		tables: make([]Jump6, 0, children),
-		bits:   make([]uint64, words),
-		rank:   make([]uint32, words),
-	}
-	for h := range buckets {
-		if h&63 == 0 {
-			k.rank[h>>6] = uint32(len(k.tables))
-		}
-		lo, hi := j.offsets[h], j.offsets[h+1]
-		if hi-lo <= maxBucket {
-			continue
-		}
-		k.bits[h>>6] |= 1 << (h & 63)
-		k.tables = k.tables[:len(k.tables)+1]
-		k.tables[len(k.tables)-1].init(b[lo:hi], depth+1)
-	}
-	j.kids = k
 }
 
 // Bounds returns the boundary array of j. The caller must not change it.
@@ -423,6 +365,64 @@ func (j *Jump6) Rank(x U128) int {
 		}
 		j = child
 	}
+}
+
+func (j *Jump6) init(b []U128, depth int) {
+	if len(b) == 0 {
+		return
+	}
+	j.b = b
+	if len(b) < window {
+		return
+	}
+	j.first, j.last = b[0], b[len(b)-1]
+	prefixBits := commonPrefix6(j.first, j.last)
+	tableBits := tableBitsFor(len(b), 128-prefixBits)
+	j.prefixBits = uint8(prefixBits)
+	j.indexShift = uint8(64 - tableBits)
+
+	j.offsets = make([]uint32, 1<<tableBits+1)
+	for _, k := range b {
+		j.offsets[j.index(k)+1]++
+	}
+	for h := 1; h < len(j.offsets); h++ {
+		j.offsets[h] += j.offsets[h-1]
+	}
+
+	// With a table of one bucket, a child would get the same boundaries as
+	// this table and the recursion would not end.
+	if tableBits == 0 || depth == maxDepth {
+		return
+	}
+	buckets := len(j.offsets) - 1
+	children := 0
+	for h := range buckets {
+		if j.offsets[h+1]-j.offsets[h] > maxBucket {
+			children++
+		}
+	}
+	if children == 0 {
+		return
+	}
+	words := (buckets + 63) / 64
+	k := &kids[Jump6]{
+		tables: make([]Jump6, 0, children),
+		bits:   make([]uint64, words),
+		rank:   make([]uint32, words),
+	}
+	for h := range buckets {
+		if h&63 == 0 {
+			k.rank[h>>6] = uint32(len(k.tables))
+		}
+		lo, hi := j.offsets[h], j.offsets[h+1]
+		if hi-lo <= maxBucket {
+			continue
+		}
+		k.bits[h>>6] |= 1 << (h & 63)
+		k.tables = k.tables[:len(k.tables)+1]
+		k.tables[len(k.tables)-1].init(b[lo:hi], depth+1)
+	}
+	j.kids = k
 }
 
 func (j *Jump6) index(k U128) uint64 {

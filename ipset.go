@@ -221,18 +221,22 @@ func (s *IPSet) RemoveFreePrefix(bitLen uint8) (p netip.Prefix, newSet *IPSet, o
 	return p, s.without(p), true
 }
 
-// without returns s with every address of p taken out. p must be valid.
-func (s *IPSet) without(p netip.Prefix) *IPSet {
-	if p.Addr().Is4() {
-		from, to := prefixKeys4(p)
-		cut := layout.FromSpans4([]layout.Span[uint32]{{From: from, To: to}})
-		v4 := layout.Merge4(s.v4.Bounds(), cut, layout.Subtract)
-		return &IPSet{v4: *layout.NewJump4(v4), v6: s.v6}
+// span4At returns the first and the last key of the range that starts at
+// b[i]. The keys are in the low 32 bits.
+func span4At(b []uint32, i int) (from, to layout.U128) {
+	last := uint32(math.MaxUint32)
+	if i+1 < len(b) {
+		last = b[i+1] - 1
 	}
-	from, to := prefixKeys6(p)
-	cut := layout.FromSpans6([]layout.Span[layout.U128]{{From: from, To: to}})
-	v6 := layout.Merge6(s.v6.Bounds(), cut, layout.Subtract)
-	return &IPSet{v4: s.v4, v6: *layout.NewJump6(v6)}
+	return layout.U128{Lo: uint64(b[i])}, layout.U128{Lo: uint64(last)}
+}
+
+// span6At is span4At for IPv6 keys.
+func span6At(b []layout.U128, i int) (from, to layout.U128) {
+	if i+1 == len(b) {
+		return b[i], layout.U128{Hi: math.MaxUint64, Lo: math.MaxUint64}
+	}
+	return b[i], sub128(b[i+1], layout.U128{Lo: 1})
 }
 
 // prefixKeys4 returns the first and the last key of p. p must be a valid
@@ -252,24 +256,20 @@ func prefixKeys6(p netip.Prefix) (from, to layout.U128) {
 	return from, or128(from, host)
 }
 
+// without returns s with every address of p taken out. p must be valid.
+func (s *IPSet) without(p netip.Prefix) *IPSet {
+	if p.Addr().Is4() {
+		from, to := prefixKeys4(p)
+		cut := layout.FromSpans4([]layout.Span[uint32]{{From: from, To: to}})
+		v4 := layout.Merge4(s.v4.Bounds(), cut, layout.Subtract)
+		return &IPSet{v4: *layout.NewJump4(v4), v6: s.v6}
+	}
+	from, to := prefixKeys6(p)
+	cut := layout.FromSpans6([]layout.Span[layout.U128]{{From: from, To: to}})
+	v6 := layout.Merge6(s.v6.Bounds(), cut, layout.Subtract)
+	return &IPSet{v4: s.v4, v6: *layout.NewJump6(v6)}
+}
+
 func newIPSet(v4 []uint32, v6 []layout.U128) *IPSet {
 	return &IPSet{v4: *layout.NewJump4(v4), v6: *layout.NewJump6(v6)}
-}
-
-// span4At returns the first and the last key of the range that starts at
-// b[i]. The keys are in the low 32 bits.
-func span4At(b []uint32, i int) (from, to layout.U128) {
-	last := uint32(math.MaxUint32)
-	if i+1 < len(b) {
-		last = b[i+1] - 1
-	}
-	return layout.U128{Lo: uint64(b[i])}, layout.U128{Lo: uint64(last)}
-}
-
-// span6At is span4At for IPv6 keys.
-func span6At(b []layout.U128, i int) (from, to layout.U128) {
-	if i+1 == len(b) {
-		return b[i], layout.U128{Hi: math.MaxUint64, Lo: math.MaxUint64}
-	}
-	return b[i], sub128(b[i+1], layout.U128{Lo: 1})
 }
