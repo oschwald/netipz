@@ -99,7 +99,10 @@ func BenchmarkNested(b *testing.B) {
 		for _, n := range []int{100, 1000, 100_000, 1_000_000} {
 			for _, input := range []string{"nested", "random"} {
 				b.Run(fmt.Sprintf("bits=%d/n=%d/input=%s", keyBits, n, input), func(b *testing.B) {
-					ranges, q := nestedRanges(keyBits, n)
+					ranges, q, alone := nestedRanges(keyBits, n)
+					if input == "nested" && alone < 2 {
+						b.Skip("the address space has no room to nest the tables of a set of this size")
+					}
 					if input == "random" {
 						fam := gen.V4
 						if keyBits == 128 {
@@ -259,15 +262,17 @@ func benchOps[S setAPI[S, R], R any, B any, PB builderAPI[S, R, B]](
 		perRange(b)
 	})
 
+	// The timed loops above draw from rng, so this list has its own stream.
+	prefixRNG := rand.New(rand.NewPCG(seed, 10))
 	prefixes := make([]netip.Prefix, 4096)
 	for i := range prefixes {
-		gen.RandomAddrs(rng, fam, one)
-		r := ranges[rng.IntN(len(ranges))]
+		gen.RandomAddrs(prefixRNG, fam, one)
+		r := ranges[prefixRNG.IntN(len(ranges))]
 		ip := one[0]
 		if i&1 == 0 {
 			ip = r.From()
 		}
-		p, err := ip.Prefix(ip.BitLen() - rng.IntN(12))
+		p, err := ip.Prefix(ip.BitLen() - prefixRNG.IntN(12))
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -341,17 +346,21 @@ func benchLatency(b *testing.B, fam gen.Family, n int) {
 		}
 	}
 
+	want := make([]int, len(q))
+	for i, ip := range q {
+		want[i] = btoi(ns.Contains(ip))
+	}
 	chain := func(b *testing.B, contains func(netip.Addr) bool) {
 		for b.Loop() {
-			i := 0
-			for range queryBatch {
-				step := 1
-				if contains(q[i]) {
-					step = 3
-				}
-				i = (i + step) & (queryBatch - 1)
+			wrong := 0
+			for i := range queryBatch {
+				// wrong is always 0, so each lookup uses each address
+				// once. The CPU cannot know that before the lookup ends,
+				// so it cannot start the next lookup early. A branch on
+				// the result would let it predict.
+				wrong = btoi(contains(q[(i+wrong)&(queryBatch-1)])) ^ want[i]
 			}
-			sink += i
+			sink += wrong
 		}
 		b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/queryBatch, "ns/lookup")
 	}
@@ -387,8 +396,9 @@ func checkedLookup(b *testing.B, name string, ranges []netipx.IPRange, q []netip
 // few addresses are 2 apart at the low end of the space. Each of the rest
 // is alone at the top of a block that is one table bucket of the block
 // before it. So each table holds one address and one bucket with all other
-// addresses, and that bucket needs a table of its own.
-func nestedRanges(keyBits, n int) ([]netipx.IPRange, []netip.Addr) {
+// addresses, and that bucket needs a table of its own. alone is the count
+// of addresses that are alone.
+func nestedRanges(keyBits, n int) (ranges []netipx.IPRange, q []netip.Addr, alone int) {
 	addr := func(k layout.U128) netip.Addr {
 		if keyBits == 32 {
 			return layout.Addr4(uint32(k.Lo))
@@ -418,9 +428,9 @@ func nestedRanges(keyBits, n int) ([]netipx.IPRange, []netip.Addr) {
 		out = append(out, netipx.IPRangeFrom(addr(k), addr(k)))
 	}
 	rng := rand.New(rand.NewPCG(seed, 3))
-	q := make([]netip.Addr, queryBatch)
+	q = make([]netip.Addr, queryBatch)
 	for i := range q {
 		q[i] = addr(layout.U128{Lo: rng.Uint64N(uint64(2 * dense))})
 	}
-	return out, q
+	return out, q, n - dense
 }

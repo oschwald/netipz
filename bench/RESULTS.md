@@ -22,7 +22,7 @@ random order. The tables show ns per lookup.
 | Column | What it is |
 | --- | --- |
 | netipx | `netipx.IPSet`. From an earlier pass that was not pinned, with `-benchtime 300ms` |
-| before | The jump table at commit `a0e2fd4`, before the tuning below |
+| before | The jump table in the commit before "Rework the jump tables for lookup throughput" |
 | jump | The jump table now |
 | bart | `bart.Lite`, each range inserted as its prefixes |
 
@@ -37,9 +37,9 @@ Input shapes:
 
 | Input | netipx | before | jump | bart |
 | --- | ---: | ---: | ---: | ---: |
-| IPv4 Singles, 1,000 | 61 | 8.3 | 5.8 | 9.4 |
-| IPv4 Singles, 100,000 | 114 | 10.1 | 7.2 | 31.1 |
-| IPv4 Singles, 1M | 250 | 17.2 | 14.5 | 74.8 |
+| IPv4 Singles, 1,000 | 59 | 8.3 | 5.8 | 9.7 |
+| IPv4 Singles, 100,000 | 114 | 10.1 | 7.2 | 31.3 |
+| IPv4 Singles, 1M | 252 | 17.2 | 14.1 | 60.5 |
 | IPv4 BGP, 1,000 | 58 | 8.6 | 5.4 | 9.6 |
 | IPv4 BGP, 100,000 | 116 | 9.9 | 7.2 | 26.3 |
 | IPv4 BGP, 1M | 237 | 16.0 | 13.4 | 28.1 |
@@ -66,6 +66,12 @@ Geometric mean of before divided by jump: 1.80 on these 24 cells. On the
 48 cells with skewed or sorted queries it is 1.92, and on the 48 cells with
 all hits or all misses it is 1.87. No cell of the 120 got slower. The
 smallest gain is 1.05 (IPv4 Unaligned, 1M, all hits).
+
+The 3 IPv4 Singles rows were measured again after a fix to the query
+generator, except for the "before" column. The generator drew the random
+misses from the stream that made the set, so every random miss was an
+address of the set and was replaced by an address just after a range. The
+jump table numbers did not change. `bart` at 1M went from 74.8 to 60.5.
 
 `netipds` and the in-memory MMDB are not in the table. In the first pass
 both were slower than netipx on most inputs, and slower than the plain
@@ -160,9 +166,9 @@ One pass, pinned, `-benchtime 1s`. ns per lookup.
 | IPv4 Clustered, 1,000 | 40.8 | 3.9 | 5.2 |
 | IPv4 Clustered, 100,000 | 83.3 | 5.1 | 6.7 |
 | IPv4 Clustered, 1M | 122.5 | 9.8 | 18.8 |
-| IPv6 Singles, 1,000 | 54.1 | 7.5 | 5.5 |
-| IPv6 Singles, 100,000 | 109.0 | 12.9 | 10.3 |
-| IPv6 Singles, 1M | 243.3 | 42.7 | 61.7 |
+| IPv6 Singles, 1,000 | 54.5 | 7.3 | 5.5 |
+| IPv6 Singles, 100,000 | 109.8 | 12.8 | 11.1 |
+| IPv6 Singles, 1M | 238.2 | 45.1 | 55.2 |
 | IPv6 BGP, 1,000 | 53.1 | 7.5 | 5.5 |
 | IPv6 BGP, 100,000 | 108.6 | 12.9 | 10.2 |
 | IPv6 BGP, 1M | 245.2 | 43.0 | 53.4 |
@@ -181,6 +187,9 @@ One pass, pinned, `-benchtime 1s`. ns per lookup.
   Unaligned at 1,000. Almost every query here is a miss, and a random IPv6
   address leaves a trie after a few bits. The jump table still pays the
   key conversion and one table read.
+- The 3 IPv6 Singles rows were measured again with a random stream that
+  the set generator does not use. The old stream was the one that made
+  the set.
 - IPv6 at 1M ranges costs 43 ns here, against 30 ns when the benchmark
   repeats one batch. The repeated batch leaves part of the set in the cache.
 
@@ -271,19 +280,29 @@ No case allocates more than netipx.
 ### One lookup at a time
 
 In `BenchmarkLatency` the index of each query depends on the result of the
-lookup before it, so the CPU cannot overlap lookups. ns per lookup.
+lookup before it, so the CPU cannot overlap lookups. The step to the next
+index has no branch, and each pass uses each of the 65,536 addresses once.
+ns per lookup.
 
 | Set | netipx | ours | bart |
 | --- | ---: | ---: | ---: |
-| IPv4, 1,000 | 62 | 10.6 | 14.9 |
-| IPv4, 100,000 | 118 | 14.3 | 33.8 |
-| IPv4, 1M | 249 | 25.9 | 35.0 |
-| IPv6, 1,000 | 60 | 14.3 | 16.6 |
-| IPv6, 100,000 | 116 | 22.8 | 38.2 |
-| IPv6, 1M | 263 | 40.8 | 67.2 |
+| IPv4, 1,000 | 60 | 10.6 | 16.6 |
+| IPv4, 100,000 | 115 | 17.0 | 31.2 |
+| IPv4, 1M | 237 | 38.3 | 32.2 |
+| IPv6, 1,000 | 58 | 12.6 | 17.8 |
+| IPv6, 100,000 | 113 | 25.7 | 47.5 |
+| IPv6, 1M | 243 | 64.3 | 94.5 |
 
-A lookup costs about twice what it costs in a batch, and the ranking does
-not change.
+A lookup costs 1.3 to 2.9 times what it costs in a batch. `bart` is 16%
+faster for IPv4 at 1M ranges. In every other cell the ranking is the one
+of the batch tables.
+
+Two earlier versions of this benchmark gave numbers that were too low.
+The first picked the step with a branch. The CPU predicted that branch
+for about half of the lookups and started the next lookup early (25.9
+for IPv4 at 1M). The second stepped by 1 or 3 and went around the
+addresses twice, so the second round found some cache lines warm (50.3
+for IPv6 at 1M).
 
 ### Small sets
 
@@ -324,11 +343,14 @@ branch up to 4,096 boundaries. ns per lookup, and bytes per range:
 | Set | netipx | ours | netipx bytes | ours bytes |
 | --- | ---: | ---: | ---: | ---: |
 | IPv4, 100 | 38 | 21 | 49 | 33 |
-| IPv4, 1M | 249 | 12 | 48 | 12 |
 | IPv6, 100 | 38 | 29 | 49 | 56 |
 | IPv6, 1,000 | 60 | 38 | 49 | 48 |
 | IPv6, 100,000 | 117 | 100 | 48 | 48 |
 | IPv6, 1M | 254 | 201 | 48 | 45 |
+
+IPv4 has rows only for 100 addresses. For a larger IPv4 set the 32 bits
+have no room for a table inside a bucket of a table, so no such set
+exists and the benchmark skips those cases.
 
 For this input the lookup is a binary search over integers. It stays
 faster than netipx, by 15% to 45% for IPv6. The 56 bytes per range for

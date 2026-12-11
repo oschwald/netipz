@@ -120,6 +120,51 @@ func TestQueriesHitRate(t *testing.T) {
 	}
 }
 
+// The benchmarks use one seed for the ranges and for the queries. Half of
+// the misses must still be random addresses. With one random stream for
+// both, every random address was a hit, and all misses were just past a
+// range.
+func TestMissesWithTheSeedOfTheRanges(t *testing.T) {
+	const n = 4000
+	ranges := Ranges(Singles, V4, 100_000, 7)
+	in := make(map[netip.Addr]bool, len(ranges))
+	for _, r := range ranges {
+		in[r.From()] = true
+	}
+	after := 0
+	for _, ip := range Queries(ranges, V4, Uniform, 0, n, 7) {
+		k := layout.Key4(ip)
+		if in[layout.Addr4(k-1)] || in[layout.Addr4(k-2)] || in[layout.Addr4(k-3)] || in[layout.Addr4(k-4)] {
+			after++
+		}
+	}
+	if after < n*45/100 || after > n*55/100 {
+		t.Errorf("%d of %d misses are just past a range, want about half", after, n)
+	}
+}
+
+// In a cluster, an address just past a range is often inside the next
+// range. A second draw of the kind of miss for such an address would make
+// random misses more than half.
+func TestHalfOfTheMissesInClustersAreNearARange(t *testing.T) {
+	const n = 1 << 16
+	ranges := Ranges(Clustered, V4, 1000, 7)
+	ends := make(map[uint32]bool, len(ranges))
+	for _, r := range ranges {
+		ends[layout.Key4(r.To())] = true
+	}
+	after := 0
+	for _, ip := range Queries(ranges, V4, Uniform, 0, n, 7) {
+		k := layout.Key4(ip)
+		if ends[k-1] || ends[k-2] || ends[k-3] || ends[k-4] {
+			after++
+		}
+	}
+	if after < n*48/100 || after > n*52/100 {
+		t.Errorf("%d of %d misses are just past a range, want about half", after, n)
+	}
+}
+
 func TestSortedQueriesAreSorted(t *testing.T) {
 	ranges := Ranges(BGP, Mixed, 1000, 7)
 	q := Queries(ranges, Mixed, Sorted, 0.5, 1000, 9)

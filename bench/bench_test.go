@@ -88,7 +88,8 @@ func BenchmarkContainsRandom(b *testing.B) {
 						b.Skip("the implementation cannot hold this input")
 					}
 					reference, _ := buildNetipx(ranges)
-					rng := rand.New(rand.NewPCG(seed, 1))
+					// The stream is not one that gen.Ranges or gen.Queries uses.
+					rng := rand.New(rand.NewPCG(seed, 2<<32))
 					q := make([]netip.Addr, queryBatch)
 					gen.RandomAddrs(rng, in.fam, q)
 					if got, want := lookup(q), reference(q); got != want {

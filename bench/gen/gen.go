@@ -78,6 +78,11 @@ func Ranges(shape Shape, fam Family, n int, seed uint64) []netipx.IPRange {
 	return out
 }
 
+// queryStream keeps the random numbers of Queries apart from those of
+// Ranges for the same seed. With one stream for both, a random query for a
+// set of single addresses was always an address of the set.
+const queryStream = 1 << 32
+
 // maxMissDraws is the most addresses that Queries draws for one miss. A
 // set that holds almost every address would not let the function return.
 const maxMissDraws = 1 << 20
@@ -86,7 +91,7 @@ const maxMissDraws = 1 << 20
 // fraction that is inside set. Half of the misses are just past the end of a
 // range. The other half are random addresses.
 func Queries(set []netipx.IPRange, fam Family, mix Mix, hitRate float64, n int, seed uint64) []netip.Addr {
-	rng := rand.New(rand.NewPCG(seed, uint64(mix)))
+	rng := rand.New(rand.NewPCG(seed, queryStream|uint64(mix)))
 
 	var b netipx.IPSetBuilder
 	for _, r := range set {
