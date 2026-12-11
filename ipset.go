@@ -42,25 +42,30 @@ func (s *IPSet) Ranges() []IPRange {
 	}
 
 	out6 := out[n4:]
-	for pairs := b6[:len(b6)&^1]; len(pairs) > 0; {
-		n := min(len(pairs), rangesChunk)
+	if len(b6) > 1 {
+		// The buffer is outside the loop, so the stack gets its zeros
+		// once, and not at all for a set with no IPv6 range.
 		var buf [rangesChunk][16]byte
-		for i, k := range pairs[:n] {
-			// An odd index is the first key after a range.
-			if i&1 == 1 {
-				if k.Lo == 0 {
-					k.Hi--
+		for pairs := b6[:len(b6)&^1]; len(pairs) > 0; {
+			n := min(len(pairs), rangesChunk)
+			for i := 0; i < n; i += 2 {
+				from, to := pairs[i], pairs[i+1]
+				// to is the first key after the range.
+				if to.Lo == 0 {
+					to.Hi--
 				}
-				k.Lo--
+				to.Lo--
+				binary.BigEndian.PutUint64(buf[i][:8], from.Hi)
+				binary.BigEndian.PutUint64(buf[i][8:], from.Lo)
+				binary.BigEndian.PutUint64(buf[i+1][:8], to.Hi)
+				binary.BigEndian.PutUint64(buf[i+1][8:], to.Lo)
 			}
-			binary.BigEndian.PutUint64(buf[i][:8], k.Hi)
-			binary.BigEndian.PutUint64(buf[i][8:], k.Lo)
+			for i := range n / 2 {
+				out6[i].from = netip.AddrFrom16(buf[2*i])
+				out6[i].to = netip.AddrFrom16(buf[2*i+1])
+			}
+			pairs, out6 = pairs[n:], out6[n/2:]
 		}
-		for i := range n / 2 {
-			out6[i].from = netip.AddrFrom16(buf[2*i])
-			out6[i].to = netip.AddrFrom16(buf[2*i+1])
-		}
-		pairs, out6 = pairs[n:], out6[n/2:]
 	}
 	if len(b6)&1 == 1 {
 		highest := layout.U128{Hi: math.MaxUint64, Lo: math.MaxUint64}
