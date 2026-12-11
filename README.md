@@ -46,7 +46,9 @@ The sets hold prefixes with lengths like a routing table.
 | IPv6, 1,000,000 prefixes | 245 | 43.0 |
 
 A set uses about 13 bytes per IPv4 range and 36 bytes per IPv6 range.
-netipx uses 48 bytes for both. A build is 2 to 2.7 times faster than
+netipx uses 48 bytes for both. A set also has a fixed cost of 176 bytes,
+against 24 for netipx, so a small set uses more memory than the netipx
+set: one of fewer than about 6 IPv4 ranges or 12 IPv6 ranges. A build is 2 to 2.7 times faster than
 netipx.
 
 [bench/RESULTS.md](bench/RESULTS.md) has the full numbers. It covers other

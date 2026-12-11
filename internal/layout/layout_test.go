@@ -338,13 +338,13 @@ func TestKey6NoZone(t *testing.T) {
 func TestJumpChildrenSpanWords(t *testing.T) {
 	j := NewJump4(FromSpans4(clusterSpans4()))
 	words := 0
-	for _, w := range j.childBits {
+	for _, w := range j.kids.bits {
 		if w != 0 {
 			words++
 		}
 	}
-	if len(j.children) < 100 || words < 40 {
-		t.Errorf("got %d children in %d words, want at least 100 children in 40 words", len(j.children), words)
+	if len(j.kids.tables) < 100 || words < 40 {
+		t.Errorf("got %d children in %d words, want at least 100 children in 40 words", len(j.kids.tables), words)
 	}
 }
 
@@ -414,7 +414,20 @@ func TestJumpDepthLimit(t *testing.T) {
 		t.Fatal("the keys must be sorted")
 	}
 	if got := depth6(NewJump6(b)); got > maxDepth {
-		t.Errorf("the tables nest %d deep, want at most %d", got, maxDepth)
+		t.Errorf("the IPv6 tables nest %d deep, want at most %d", got, maxDepth)
+	}
+
+	// 200 low keys, and one key below each power of 2 above them. The
+	// bucket of the low keys holds almost all keys at every level.
+	var b4 []uint32
+	for i := range uint32(200) {
+		b4 = append(b4, 2*i)
+	}
+	for w := 10; w <= 32; w++ {
+		b4 = append(b4, uint32(1<<w-2))
+	}
+	if got := depth4(NewJump4(b4)); got > maxDepth {
+		t.Errorf("the IPv4 tables nest %d deep, want at most %d", got, maxDepth)
 	}
 }
 
@@ -584,10 +597,24 @@ func nestedKeys() []U128 {
 	return b
 }
 
-func depth6(j *Jump6) int {
+func depth4(j *Jump4) int {
+	if j.kids == nil {
+		return 1
+	}
 	deepest := 0
-	for i := range j.children {
-		deepest = max(deepest, depth6(&j.children[i]))
+	for i := range j.kids.tables {
+		deepest = max(deepest, depth4(&j.kids.tables[i]))
+	}
+	return 1 + deepest
+}
+
+func depth6(j *Jump6) int {
+	if j.kids == nil {
+		return 1
+	}
+	deepest := 0
+	for i := range j.kids.tables {
+		deepest = max(deepest, depth6(&j.kids.tables[i]))
 	}
 	return 1 + deepest
 }

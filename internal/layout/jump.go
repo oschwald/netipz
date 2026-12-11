@@ -50,20 +50,26 @@ const (
 type Jump4 struct {
 	b       []uint32
 	offsets []uint32
-	// children holds the tables of the buckets that have one, in bucket
-	// order. Bit h of childBits is set if bucket h has a table.
-	// childRank[w] is the count of set bits in the words before word w, so
-	// the table for bucket h is at childRank[h/64] plus the count of set
-	// bits below bit h in its word.
-	children  []Jump4
-	childBits []uint64
-	childRank []uint32
+	// kids is nil if no bucket has a table of its own. Most tables have
+	// none, and a small set must not pay for the fields.
+	kids *kids[Jump4]
 	// first and last are copies of the lowest and highest boundary.
 	first, last uint32
 	// prefixBits is the count of top bits that all boundaries share.
 	prefixBits uint8
 	// indexShift moves the index bits to the bottom of the key.
 	indexShift uint8
+}
+
+// kids holds the tables of the buckets that have one.
+type kids[J any] struct {
+	// tables is in bucket order.
+	tables []J
+	// Bit h of bits is set if bucket h has a table. rank[w] is the count
+	// of set bits in the words before word w, so the table for bucket h
+	// is at rank[h/64] plus the count of set bits below bit h in its word.
+	bits []uint64
+	rank []uint32
 }
 
 // NewJump4 returns a Jump4 for the boundary array b. It keeps b and does
@@ -111,21 +117,25 @@ func (j *Jump4) init(b []uint32, depth int) {
 	if children == 0 {
 		return
 	}
-	j.children = make([]Jump4, 0, children)
-	j.childBits = make([]uint64, (buckets+63)/64)
-	j.childRank = make([]uint32, len(j.childBits))
+	words := (buckets + 63) / 64
+	k := &kids[Jump4]{
+		tables: make([]Jump4, 0, children),
+		bits:   make([]uint64, words),
+		rank:   make([]uint32, words),
+	}
 	for h := range buckets {
 		if h&63 == 0 {
-			j.childRank[h>>6] = uint32(len(j.children))
+			k.rank[h>>6] = uint32(len(k.tables))
 		}
 		lo, hi := j.offsets[h], j.offsets[h+1]
 		if hi-lo <= maxBucket {
 			continue
 		}
-		j.childBits[h>>6] |= 1 << (h & 63)
-		j.children = j.children[:len(j.children)+1]
-		j.children[len(j.children)-1].init(b[lo:hi], depth+1)
+		k.bits[h>>6] |= 1 << (h & 63)
+		k.tables = k.tables[:len(k.tables)+1]
+		k.tables[len(k.tables)-1].init(b[lo:hi], depth+1)
 	}
+	j.kids = k
 }
 
 // Bounds returns the boundary array of j. The caller must not change it.
@@ -169,23 +179,22 @@ func (j *Jump4) index(k uint32) uint32 {
 
 // child returns the table for bucket h, or nil if the bucket has none.
 func (j *Jump4) child(h uint) *Jump4 {
-	if j.children == nil {
+	k := j.kids
+	if k == nil {
 		return nil
 	}
-	word, bit := j.childBits[h>>6], uint64(1)<<(h&63)
+	word, bit := k.bits[h>>6], uint64(1)<<(h&63)
 	if word&bit == 0 {
 		return nil
 	}
-	return &j.children[int(j.childRank[h>>6])+bits.OnesCount64(word&(bit-1))]
+	return &k.tables[int(k.rank[h>>6])+bits.OnesCount64(word&(bit-1))]
 }
 
 // Jump6 is Jump4 for IPv6 keys.
 type Jump6 struct {
 	b           []U128
 	offsets     []uint32
-	children    []Jump6
-	childBits   []uint64
-	childRank   []uint32
+	kids        *kids[Jump6]
 	first, last U128
 	prefixBits  uint8
 	// indexShift moves the index bits to the bottom of a uint64.
@@ -235,21 +244,25 @@ func (j *Jump6) init(b []U128, depth int) {
 	if children == 0 {
 		return
 	}
-	j.children = make([]Jump6, 0, children)
-	j.childBits = make([]uint64, (buckets+63)/64)
-	j.childRank = make([]uint32, len(j.childBits))
+	words := (buckets + 63) / 64
+	k := &kids[Jump6]{
+		tables: make([]Jump6, 0, children),
+		bits:   make([]uint64, words),
+		rank:   make([]uint32, words),
+	}
 	for h := range buckets {
 		if h&63 == 0 {
-			j.childRank[h>>6] = uint32(len(j.children))
+			k.rank[h>>6] = uint32(len(k.tables))
 		}
 		lo, hi := j.offsets[h], j.offsets[h+1]
 		if hi-lo <= maxBucket {
 			continue
 		}
-		j.childBits[h>>6] |= 1 << (h & 63)
-		j.children = j.children[:len(j.children)+1]
-		j.children[len(j.children)-1].init(b[lo:hi], depth+1)
+		k.bits[h>>6] |= 1 << (h & 63)
+		k.tables = k.tables[:len(k.tables)+1]
+		k.tables[len(k.tables)-1].init(b[lo:hi], depth+1)
 	}
+	j.kids = k
 }
 
 // Bounds returns the boundary array of j. The caller must not change it.
@@ -293,14 +306,15 @@ func (j *Jump6) index(k U128) uint64 {
 
 // child returns the table for bucket h, or nil if the bucket has none.
 func (j *Jump6) child(h uint) *Jump6 {
-	if j.children == nil {
+	k := j.kids
+	if k == nil {
 		return nil
 	}
-	word, bit := j.childBits[h>>6], uint64(1)<<(h&63)
+	word, bit := k.bits[h>>6], uint64(1)<<(h&63)
 	if word&bit == 0 {
 		return nil
 	}
-	return &j.children[int(j.childRank[h>>6])+bits.OnesCount64(word&(bit-1))]
+	return &k.tables[int(k.rank[h>>6])+bits.OnesCount64(word&(bit-1))]
 }
 
 // tableBitsFor returns the count of index bits for a table over n
