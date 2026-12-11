@@ -335,10 +335,8 @@ func TestContainsZoneAndMapped(t *testing.T) {
 	}
 }
 
-// A lookup must not allocate, also for an address that is never in a set.
-// The one known case that allocates is a zone of more than 16 bytes. A
-// check for a zone before the conversion made every IPv6 lookup 7% to 11%
-// slower, so that case stays.
+// A lookup must not allocate, also for an address that is never in a set,
+// such as one with a long zone.
 func TestContainsDoesNotAllocate(t *testing.T) {
 	// The key functions put the bytes of the address on the stack only if
 	// the compiler inlines netip.Addr.AsSlice. A debugger turns that off.
@@ -351,7 +349,8 @@ func TestContainsDoesNotAllocate(t *testing.T) {
 	}
 	s := setOf(t, "10.0.0.0/8", "fe80::/10")
 	for _, ip := range []netip.Addr{
-		addr("10.1.2.3"), addr("fe80::1"), addr("fe80::1%enp0s31f6"), {},
+		addr("10.1.2.3"), addr("fe80::1"), addr("fe80::1%enp0s31f6"),
+		addr("fe80::1%a-zone-that-is-longer-than-an-interface-name"), {},
 	} {
 		if n := testing.AllocsPerRun(100, func() { s.Contains(ip) }); n != 0 {
 			t.Errorf("Contains(%v) made %v allocations", ip, n)

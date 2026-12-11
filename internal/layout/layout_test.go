@@ -390,7 +390,7 @@ func TestResultsHaveNoUnusedCapacity(t *testing.T) {
 func TestKey6PanicsOnIPv4(t *testing.T) {
 	defer func() {
 		if recover() == nil {
-			t.Error("Key6 of an IPv4 address must panic, as Key4 of an IPv6 address does")
+			t.Error("Key6 of an IPv4 address must panic")
 		}
 	}()
 	Key6(netip.MustParseAddr("10.0.0.1"))

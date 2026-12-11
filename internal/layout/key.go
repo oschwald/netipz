@@ -21,27 +21,39 @@ func (a U128) Compare(b U128) int {
 	return cmp.Compare(a.Lo, b.Lo)
 }
 
-// Key4 returns ip as an integer. ip must be an IPv4 address.
+// Key4 returns ip as an integer. ip must be an IPv4 address. Key4 does not
+// check that. The key of an IPv6 address has no meaning, and Key4 panics
+// for the zero Addr.
+//
+// The key functions read the address with Addr.AsSlice. The compiler
+// inlines AsSlice, and the bytes go to the stack and come back with loads
+// of the same width. Addr.As16 returns an array, and the copy of that
+// array reads 16 bytes that were written as two 8-byte stores. The CPU
+// cannot forward such a read from its store buffer. In the benchmark that
+// stall cost about 4 ns for each conversion, and it stopped the CPU from
+// running lookups at the same time.
 func Key4(ip netip.Addr) uint32 {
-	b := ip.As4()
-	return binary.BigEndian.Uint32(b[:])
+	return binary.BigEndian.Uint32(ip.AsSlice())
 }
 
 // Key6 returns ip as an integer. ip must be an IPv6 address, or Key6
 // panics. Key6 ignores the zone.
 func Key6(ip netip.Addr) U128 {
-	k, n := key6(ip)
-	if n < 16 {
+	b := ip.AsSlice()
+	if len(b) != 16 {
 		panic("layout: Key6 of an address that is not IPv6")
 	}
-	return k
+	return U128{Hi: binary.BigEndian.Uint64(b), Lo: binary.BigEndian.Uint64(b[8:])}
 }
 
 // Key6NoZone returns ip as an integer. ok is false if ip is not an IPv6
 // address or has a zone.
 func Key6NoZone(ip netip.Addr) (k U128, ok bool) {
-	k, n := key6(ip)
-	return k, n == 16
+	b := ip.AsSlice()
+	if len(b) != 16 || ip.Zone() != "" {
+		return U128{}, false
+	}
+	return U128{Hi: binary.BigEndian.Uint64(b), Lo: binary.BigEndian.Uint64(b[8:])}, true
 }
 
 // Addr4 returns the IPv4 address for k.
@@ -93,36 +105,4 @@ var ops6 = keyOps[U128]{
 		return p
 	},
 	highest: U128{Hi: math.MaxUint64, Lo: math.MaxUint64},
-}
-
-// maxStackZone is the longest zone that key6 reads with no allocation. A
-// zone is the name of a network interface on most systems, and Linux
-// limits that name to 15 bytes.
-const maxStackZone = 16
-
-// key6 returns the first 16 bytes of the binary form of ip as an integer,
-// and the length of the binary form. The length is 16 for an IPv6 address
-// with no zone. The key is zero if the length is below 16.
-//
-// key6 does not use Addr.As16. As16 returns a 16-byte array, and the copy
-// of that array reads 16 bytes that were written as two 8-byte stores. The
-// CPU cannot forward such a read from its store buffer. In the benchmark
-// that stall cost about 4 ns for each conversion, and it stopped the CPU
-// from running lookups at the same time.
-func key6(ip netip.Addr) (k U128, n int) {
-	// The room after the first 16 bytes is for a zone. AppendBinary
-	// allocates if the zone is longer than that.
-	var buf [16 + maxStackZone]byte
-	b, err := ip.AppendBinary(buf[:0])
-	if err != nil {
-		// AppendBinary has no error path in Go 1.26.
-		panic(err)
-	}
-	if len(b) < 16 {
-		return U128{}, len(b)
-	}
-	return U128{
-		Hi: binary.BigEndian.Uint64(b),
-		Lo: binary.BigEndian.Uint64(b[8:]),
-	}, len(b)
 }
