@@ -40,10 +40,10 @@ The sets hold prefixes with lengths like a routing table.
 
 | Set | netipx | netipz |
 | --- | ---: | ---: |
-| IPv4, 100,000 prefixes | 111 | 6.5 |
-| IPv4, 1,000,000 prefixes | 242 | 12.9 |
-| IPv6, 100,000 prefixes | 109 | 12.9 |
-| IPv6, 1,000,000 prefixes | 245 | 43.0 |
+| IPv4, 100,000 prefixes | 111 | 4.6 |
+| IPv4, 1,000,000 prefixes | 242 | 9.8 |
+| IPv6, 100,000 prefixes | 109 | 10.2 |
+| IPv6, 1,000,000 prefixes | 245 | 35.6 |
 
 A set uses about 13 bytes per IPv4 range and 36 bytes per IPv6 range.
 netipx uses 48 bytes for both. A set also has a fixed cost of 176 bytes,
