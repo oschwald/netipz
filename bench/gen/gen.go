@@ -189,6 +189,8 @@ func ranges4(rng *rand.Rand, shape Shape, n int) []netipx.IPRange {
 			block := blocks[rng.IntN(len(blocks))]
 			size := uint32(1) << (32 - block.Bits())
 			starts[i] = layout.Key4(block.Addr()) + rng.Uint32N(size)
+		default:
+			// The start stays random over the whole space.
 		}
 	}
 	slices.Sort(starts)

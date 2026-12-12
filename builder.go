@@ -35,12 +35,14 @@ type IPSetBuilder struct {
 
 	// pending4 and pending6 are the ranges that are not in v4 and v6 yet.
 	// All of them are adds, or all of them are removes.
-	pending4      []layout.Span[uint32]
-	pending6      []layout.Span[layout.U128]
-	pendingRemove bool
+	pending4 []layout.Span[uint32]
+	pending6 []layout.Span[layout.U128]
 
 	// invalid holds one error for each input that was not valid.
 	invalid []error
+
+	// pendingRemove says that the pending ranges are removes.
+	pendingRemove bool
 }
 
 // Clone returns an independent copy of b. A later change to one of the two

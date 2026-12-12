@@ -69,9 +69,9 @@ func benchHelpers(b *testing.B) {
 		pair(
 			b,
 			"FromStdIPRaw/"+c.name,
-			func() { sinkAddr, _ = netipx.FromStdIPRaw(c.std) }, //nolint:staticcheck // the deprecated API is under test
+			func() { sinkAddr, _ = netipx.FromStdIPRaw(c.std) },
 			func() { sinkAddr, _ = netipz.FromStdIPRaw(c.std) },
-		) //nolint:staticcheck // the deprecated API is under test
+		)
 		pair(b, "FromStdAddr/"+c.name,
 			func() { ap, _ := netipx.FromStdAddr(c.std, 443, ""); sinkAddr = ap.Addr() },
 			func() { ap, _ := netipz.FromStdAddr(c.std, 443, ""); sinkAddr = ap.Addr() })
@@ -96,15 +96,15 @@ func benchHelpers(b *testing.B) {
 		pair(
 			b,
 			"AddrNext/"+c.name,
-			func() { sinkAddr = netipx.AddrNext(c.ip) }, //nolint:staticcheck // the deprecated API is under test
+			func() { sinkAddr = netipx.AddrNext(c.ip) },
 			func() { sinkAddr = netipz.AddrNext(c.ip) },
-		) //nolint:staticcheck // the deprecated API is under test
+		)
 		pair(
 			b,
 			"AddrPrior/"+c.name,
-			func() { sinkAddr = netipx.AddrPrior(c.ip) }, //nolint:staticcheck // the deprecated API is under test
+			func() { sinkAddr = netipx.AddrPrior(c.ip) },
 			func() { sinkAddr = netipz.AddrPrior(c.ip) },
-		) //nolint:staticcheck // the deprecated API is under test
+		)
 		pair(b, "AddrIPNet/"+c.name,
 			func() { sinkNet = netipx.AddrIPNet(c.ip) },
 			func() { sinkNet = netipz.AddrIPNet(c.ip) })
@@ -203,9 +203,9 @@ func benchRange(b *testing.B) {
 		pair(
 			b,
 			"IPRange.Valid/"+c.name,
-			func() { sink += btoi(ref.Valid()) }, //nolint:staticcheck // the deprecated API is under test
+			func() { sink += btoi(ref.Valid()) },
 			func() { sink += btoi(ours.Valid()) },
-		) //nolint:staticcheck // the deprecated API is under test
+		)
 		pair(b, "IPRange.Contains/"+c.name,
 			func() { sink += btoi(ref.Contains(in)) },
 			func() { sink += btoi(ours.Contains(in)) })

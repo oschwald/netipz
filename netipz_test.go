@@ -334,20 +334,12 @@ func TestFromStdIP(t *testing.T) {
 }
 
 func TestFromStdAddr(t *testing.T) {
-	if got, ok := FromStdAddr(
-		net.ParseIP("10.0.0.1"),
-		80,
-		"",
-	); !ok ||
-		got != netip.MustParseAddrPort("10.0.0.1:80") {
+	got, ok := FromStdAddr(net.ParseIP("10.0.0.1"), 80, "")
+	if !ok || got != netip.MustParseAddrPort("10.0.0.1:80") {
 		t.Errorf("got %v, %v", got, ok)
 	}
-	if got, ok := FromStdAddr(
-		net.ParseIP("fe80::1"),
-		65535,
-		"eth0",
-	); !ok ||
-		got != netip.MustParseAddrPort("[fe80::1%eth0]:65535") {
+	got, ok = FromStdAddr(net.ParseIP("fe80::1"), 65535, "eth0")
+	if !ok || got != netip.MustParseAddrPort("[fe80::1%eth0]:65535") {
 		t.Errorf("got %v, %v", got, ok)
 	}
 	bad := []struct {

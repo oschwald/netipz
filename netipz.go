@@ -200,8 +200,9 @@ type IPRange struct {
 	from, to netip.Addr
 }
 
-// IPRangeFrom returns the range from from to to. It drops the zones of the
-// addresses and does not check that the range is valid.
+// IPRangeFrom returns the range that starts at from and ends at to. It
+// drops the zones of the addresses and does not check that the range is
+// valid.
 func IPRangeFrom(from, to netip.Addr) IPRange {
 	return IPRange{from: from.WithZone(""), to: to.WithZone("")}
 }
@@ -287,6 +288,8 @@ func (r IPRange) AppendTo(b []byte) []byte {
 // MarshalText implements encoding.TextMarshaler. The text is the form that
 // ParseIPRange takes, and it is empty for the zero IPRange. ParseIPRange
 // does not take the text of a range that is not valid and not zero.
+//
+//nolint:unparam // encoding.TextMarshaler has the error result.
 func (r IPRange) MarshalText() ([]byte, error) {
 	// The text goes to the stack first, so the result is one allocation
 	// of the right size.

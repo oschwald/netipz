@@ -76,7 +76,7 @@ func TestSetOpsOfMixedSizesMatchNetipx(t *testing.T) {
 		case 3:
 			ours.AddRange(r)
 			ref.AddRange(refRange(r))
-		case 4:
+		default:
 			ours.RemoveRange(r)
 			ref.RemoveRange(refRange(r))
 		}
@@ -145,6 +145,8 @@ func TestQueriesOfLargeSetMatchNetipx(t *testing.T) {
 			ip = netip.AddrFrom4(
 				[4]byte{10, byte(rng.Uint32()), byte(rng.Uint32()), byte(rng.Uint32())},
 			)
+		default:
+			// The probe is the end of the range itself.
 		}
 		to := ip
 		for range rng.IntN(50) {
@@ -152,11 +154,11 @@ func TestQueriesOfLargeSetMatchNetipx(t *testing.T) {
 		}
 		r := netipz.IPRangeFrom(ip, to)
 		p := netip.PrefixFrom(ip, ip.BitLen()-rng.IntN(12)).Masked()
-		same(t, got.Contains(ip), want.Contains(ip), "Contains(%v)", ip)
-		same(t, got.ContainsRange(r), want.ContainsRange(refRange(r)), "ContainsRange(%v)", r)
-		same(t, got.OverlapsRange(r), want.OverlapsRange(refRange(r)), "OverlapsRange(%v)", r)
-		same(t, got.ContainsPrefix(p), want.ContainsPrefix(p), "ContainsPrefix(%v)", p)
-		same(t, got.OverlapsPrefix(p), want.OverlapsPrefix(p), "OverlapsPrefix(%v)", p)
+		samef(t, got.Contains(ip), want.Contains(ip), "Contains(%v)", ip)
+		samef(t, got.ContainsRange(r), want.ContainsRange(refRange(r)), "ContainsRange(%v)", r)
+		samef(t, got.OverlapsRange(r), want.OverlapsRange(refRange(r)), "OverlapsRange(%v)", r)
+		samef(t, got.ContainsPrefix(p), want.ContainsPrefix(p), "ContainsPrefix(%v)", p)
+		samef(t, got.OverlapsPrefix(p), want.OverlapsPrefix(p), "OverlapsPrefix(%v)", p)
 	}
 }
 
@@ -210,33 +212,33 @@ func TestRangeAndHelpersMatchNetipx(t *testing.T) {
 	}
 
 	for _, ip := range addrs {
-		same(
+		samef(
 			t,
 			netipz.AddrNext(ip),
 			netipx.AddrNext(ip),
 			"AddrNext(%v)",
 			ip,
-		) //nolint:staticcheck // the deprecated API is under test
+		)
 		// A documented difference: an Addr that is not valid and not zero.
 		if ip.IsValid() || ip == (netip.Addr{}) {
-			same(
+			samef(
 				t,
 				netipz.AddrPrior(ip),
 				netipx.AddrPrior(ip),
 				"AddrPrior(%v)",
 				ip,
-			) //nolint:staticcheck // the deprecated API is under test
+			)
 		}
-		same(t, netipz.AddrIPNet(ip), netipx.AddrIPNet(ip), "AddrIPNet(%v)", ip)
+		samef(t, netipz.AddrIPNet(ip), netipx.AddrIPNet(ip), "AddrIPNet(%v)", ip)
 
 		for _, bits := range []int{-1, 0, 1, 7, 8, 31, 32, 33, 63, 64, 65, 96, 127, 128, 129} {
 			p := netip.PrefixFrom(ip, bits)
-			same(t, netipz.PrefixLastIP(p), netipx.PrefixLastIP(p), "PrefixLastIP(%v)", p)
-			same(t, netipz.PrefixIPNet(p), netipx.PrefixIPNet(p), "PrefixIPNet(%v)", p)
-			sameRange(t, netipz.RangeOfPrefix(p), netipx.RangeOfPrefix(p), "RangeOfPrefix(%v)", p)
+			samef(t, netipz.PrefixLastIP(p), netipx.PrefixLastIP(p), "PrefixLastIP(%v)", p)
+			samef(t, netipz.PrefixIPNet(p), netipx.PrefixIPNet(p), "PrefixIPNet(%v)", p)
+			sameRangef(t, netipz.RangeOfPrefix(p), netipx.RangeOfPrefix(p), "RangeOfPrefix(%v)", p)
 
 			q := netip.PrefixFrom(addrs[rnd.IntN(len(addrs))], bits+rnd.IntN(3)-1)
-			same(
+			samef(
 				t,
 				netipz.ComparePrefix(p, q),
 				netipx.ComparePrefix(p, q),
@@ -244,28 +246,28 @@ func TestRangeAndHelpersMatchNetipx(t *testing.T) {
 				p,
 				q,
 			)
-			same(t, netipz.ComparePrefix(p, p), 0, "ComparePrefix(%v, itself)", p)
+			samef(t, netipz.ComparePrefix(p, p), 0, "ComparePrefix(%v, itself)", p)
 		}
 	}
 
 	check := func(from, to netip.Addr) {
 		got, want := netipz.IPRangeFrom(from, to), netipx.IPRangeFrom(from, to)
-		sameRange(t, got, want, "IPRangeFrom(%v, %v)", from, to)
-		same(t, got.IsValid(), want.IsValid(), "%v-%v: IsValid", from, to)
-		same(
+		sameRangef(t, got, want, "IPRangeFrom(%v, %v)", from, to)
+		samef(t, got.IsValid(), want.IsValid(), "%v-%v: IsValid", from, to)
+		samef(
 			t,
 			got.Valid(),
 			want.Valid(),
 			"%v-%v: Valid",
 			from,
 			to,
-		) //nolint:staticcheck // the deprecated API is under test
-		same(t, got.IsZero(), want.IsZero(), "%v-%v: IsZero", from, to)
-		same(t, got.String(), want.String(), "%v-%v: String", from, to)
-		same(t, got.AppendTo([]byte("x")), want.AppendTo([]byte("x")), "%v-%v: AppendTo", from, to)
-		same(t, got.Prefixes(), want.Prefixes(), "%v-%v: Prefixes", from, to)
+		)
+		samef(t, got.IsZero(), want.IsZero(), "%v-%v: IsZero", from, to)
+		samef(t, got.String(), want.String(), "%v-%v: String", from, to)
+		samef(t, got.AppendTo([]byte("x")), want.AppendTo([]byte("x")), "%v-%v: AppendTo", from, to)
+		samef(t, got.Prefixes(), want.Prefixes(), "%v-%v: Prefixes", from, to)
 		dst := []netip.Prefix{netip.MustParsePrefix("1.0.0.0/8")}
-		same(
+		samef(
 			t,
 			got.AppendPrefixes(slices.Clone(dst)),
 			want.AppendPrefixes(slices.Clone(dst)),
@@ -275,24 +277,24 @@ func TestRangeAndHelpersMatchNetipx(t *testing.T) {
 		)
 		gotP, gotOK := got.Prefix()
 		wantP, wantOK := want.Prefix()
-		same(t, gotP, wantP, "%v-%v: Prefix", from, to)
-		same(t, gotOK, wantOK, "%v-%v: Prefix ok", from, to)
+		samef(t, gotP, wantP, "%v-%v: Prefix", from, to)
+		samef(t, gotOK, wantOK, "%v-%v: Prefix ok", from, to)
 
 		gotText, gotErr := got.MarshalText()
 		wantText, wantErr := want.MarshalText()
-		same(t, gotText, wantText, "%v-%v: MarshalText", from, to)
-		same(t, gotErr, wantErr, "%v-%v: MarshalText error", from, to)
+		samef(t, gotText, wantText, "%v-%v: MarshalText", from, to)
+		samef(t, gotErr, wantErr, "%v-%v: MarshalText error", from, to)
 		sameText(t, string(gotText))
 
 		for range 4 {
 			ip := addrs[rnd.IntN(len(addrs))]
-			same(t, got.Contains(ip), want.Contains(ip), "%v-%v: Contains(%v)", from, to, ip)
+			samef(t, got.Contains(ip), want.Contains(ip), "%v-%v: Contains(%v)", from, to, ip)
 			a, b := ip, addrs[rnd.IntN(len(addrs))]
 			o, refO := netipz.IPRangeFrom(a, b), netipx.IPRangeFrom(a, b)
-			same(t, got.Overlaps(o), want.Overlaps(refO), "%v-%v: Overlaps(%v-%v)", from, to, a, b)
+			samef(t, got.Overlaps(o), want.Overlaps(refO), "%v-%v: Overlaps(%v-%v)", from, to, a, b)
 		}
-		same(t, got.Contains(from), want.Contains(from), "%v-%v: Contains(From)", from, to)
-		same(t, got.Contains(to), want.Contains(to), "%v-%v: Contains(To)", from, to)
+		samef(t, got.Contains(from), want.Contains(from), "%v-%v: Contains(From)", from, to)
+		samef(t, got.Contains(to), want.Contains(to), "%v-%v: Contains(To)", from, to)
 	}
 	for _, from := range interestingAddrs() {
 		for _, to := range interestingAddrs() {
@@ -320,8 +322,8 @@ func TestTextAndStdConversionsMatchNetipx(t *testing.T) {
 	} {
 		got, gotErr := netipz.ParsePrefixOrAddr(s)
 		want, wantErr := netipx.ParsePrefixOrAddr(s)
-		same(t, got, want, "ParsePrefixOrAddr(%q)", s)
-		same(t, gotErr == nil, wantErr == nil, "ParsePrefixOrAddr(%q) has no error", s)
+		samef(t, got, want, "ParsePrefixOrAddr(%q)", s)
+		samef(t, gotErr == nil, wantErr == nil, "ParsePrefixOrAddr(%q) has no error", s)
 	}
 
 	ips := []net.IP{
@@ -353,17 +355,17 @@ func TestTextAndStdConversionsMatchNetipx(t *testing.T) {
 	for _, ip := range ips {
 		got, gotOK := netipz.FromStdIP(ip)
 		want, wantOK := netipx.FromStdIP(ip)
-		same(t, got, want, "FromStdIP(%v)", ip)
-		same(t, gotOK, wantOK, "FromStdIP(%v) ok", ip)
+		samef(t, got, want, "FromStdIP(%v)", ip)
+		samef(t, gotOK, wantOK, "FromStdIP(%v) ok", ip)
 		got, gotOK = netipz.FromStdIPRaw(
 			ip,
-		) //nolint:staticcheck // the deprecated API is under test
+		)
 		want, wantOK = netipx.FromStdIPRaw(
 			ip,
-		) //nolint:staticcheck // the deprecated API is under test
-		same(t, got, want, "FromStdIPRaw(%v)", ip)
-		same(t, gotOK, wantOK, "FromStdIPRaw(%v) ok", ip)
-		same(
+		)
+		samef(t, got, want, "FromStdIPRaw(%v)", ip)
+		samef(t, gotOK, wantOK, "FromStdIPRaw(%v) ok", ip)
+		samef(
 			t,
 			panics(func() { netipz.MustFromStdIP(ip) }),
 			panics(func() { netipx.MustFromStdIP(ip) }),
@@ -371,23 +373,23 @@ func TestTextAndStdConversionsMatchNetipx(t *testing.T) {
 			ip,
 		)
 		if wantOK {
-			same(t, netipz.MustFromStdIP(ip), netipx.MustFromStdIP(ip), "MustFromStdIP(%v)", ip)
+			samef(t, netipz.MustFromStdIP(ip), netipx.MustFromStdIP(ip), "MustFromStdIP(%v)", ip)
 		}
 
 		for _, port := range []int{-1, 0, 80, 65535, 65536} {
 			for _, zone := range []string{"", "eth0"} {
 				got, gotOK := netipz.FromStdAddr(ip, port, zone)
 				want, wantOK := netipx.FromStdAddr(ip, port, zone)
-				same(t, got, want, "FromStdAddr(%v, %d, %q)", ip, port, zone)
-				same(t, gotOK, wantOK, "FromStdAddr(%v, %d, %q) ok", ip, port, zone)
+				samef(t, got, want, "FromStdAddr(%v, %d, %q)", ip, port, zone)
+				samef(t, gotOK, wantOK, "FromStdAddr(%v, %d, %q) ok", ip, port, zone)
 			}
 		}
 		for _, mask := range masks {
 			n := &net.IPNet{IP: ip, Mask: mask}
 			got, gotOK := netipz.FromStdIPNet(n)
 			want, wantOK := netipx.FromStdIPNet(n)
-			same(t, got, want, "FromStdIPNet(%v, %v)", ip, mask)
-			same(t, gotOK, wantOK, "FromStdIPNet(%v, %v) ok", ip, mask)
+			samef(t, got, want, "FromStdIPNet(%v, %v)", ip, mask)
+			samef(t, gotOK, wantOK, "FromStdIPNet(%v, %v) ok", ip, mask)
 		}
 	}
 }
@@ -405,10 +407,10 @@ func sameText(t *testing.T, s string) {
 	t.Helper()
 	got, gotErr := netipz.ParseIPRange(s)
 	want, wantErr := netipx.ParseIPRange(s)
-	same(t, gotErr == nil, wantErr == nil, "ParseIPRange(%q) has no error", s)
+	samef(t, gotErr == nil, wantErr == nil, "ParseIPRange(%q) has no error", s)
 	// The value that comes with an error is also the same.
-	sameRange(t, got, want, "ParseIPRange(%q)", s)
-	same(
+	sameRangef(t, got, want, "ParseIPRange(%q)", s)
+	samef(
 		t,
 		panics(func() { netipz.MustParseIPRange(s) }),
 		wantErr != nil,
@@ -420,11 +422,11 @@ func sameText(t *testing.T, s string) {
 	var wantU netipx.IPRange
 	gotErr = encoding.TextUnmarshaler(&gotU).UnmarshalText([]byte(s))
 	wantErr = encoding.TextUnmarshaler(&wantU).UnmarshalText([]byte(s))
-	same(t, gotErr == nil, wantErr == nil, "UnmarshalText(%q) has no error", s)
-	sameRange(t, gotU, wantU, "UnmarshalText(%q)", s)
+	samef(t, gotErr == nil, wantErr == nil, "UnmarshalText(%q) has no error", s)
+	sameRangef(t, gotU, wantU, "UnmarshalText(%q)", s)
 	// A second call fails in both packages if the range is not zero.
 	gotErr, wantErr = gotU.UnmarshalText([]byte(s)), wantU.UnmarshalText([]byte(s))
-	same(t, gotErr == nil, wantErr == nil, "the second UnmarshalText(%q) has no error", s)
+	samef(t, gotErr == nil, wantErr == nil, "the second UnmarshalText(%q) has no error", s)
 }
 
 // interestingAddrs returns addresses at the ends of both families, next to
@@ -447,14 +449,14 @@ func interestingAddrs() []netip.Addr {
 	return append(out, netip.Addr{}, netip.Addr{}.Next())
 }
 
-func same(t *testing.T, got, want any, format string, args ...any) {
+func samef(t *testing.T, got, want any, format string, args ...any) {
 	t.Helper()
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("%s = %v, netipx has %v", fmt.Sprintf(format, args...), got, want)
 	}
 }
 
-func sameRange(t *testing.T, got netipz.IPRange, want netipx.IPRange, format string, args ...any) {
+func sameRangef(t *testing.T, got netipz.IPRange, want netipx.IPRange, format string, args ...any) {
 	t.Helper()
 	if got.From() != want.From() || got.To() != want.To() {
 		t.Errorf(

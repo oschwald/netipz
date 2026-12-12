@@ -42,7 +42,8 @@ func TestKeyRoundTrip(t *testing.T) {
 
 func TestU128Compare(t *testing.T) {
 	a, b := U128{Hi: 1, Lo: 0}, U128{Hi: 0, Lo: math.MaxUint64}
-	if a.Compare(b) != 1 || b.Compare(a) != -1 || a.Compare(a) != 0 {
+	same := a
+	if a.Compare(b) != 1 || b.Compare(a) != -1 || a.Compare(same) != 0 {
 		t.Errorf("Compare is wrong for %v and %v", a, b)
 	}
 }
@@ -656,6 +657,8 @@ func nestedKeys() []U128 {
 			k.Hi = 1<<(w-64) - 1
 		case w == 128:
 			k.Hi = ^uint64(0)
+		default:
+			// At 64 bits the key is the one from the start.
 		}
 		if w != 64 {
 			b = append(b, k)

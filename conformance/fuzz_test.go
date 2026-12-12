@@ -13,6 +13,8 @@ import (
 // FuzzAgainstNetipx applies the operations that the input encodes to a
 // builder of this package and to a netipx builder, then checks that every
 // read-out and query gives the same result.
+//
+//nolint:maintidx // One fuzz target runs every operation on one builder.
 func FuzzAgainstNetipx(f *testing.F) {
 	// Together the seeds use each of the 12 operations at least once.
 	f.Add([]byte{0, 0x01, 0x02, 1, 0x03, 0x00, 24, 2, 0x05, 0x10, 0x05, 0x80, 3, 0x01, 0x02})
@@ -118,7 +120,7 @@ func FuzzAgainstNetipx(f *testing.F) {
 				otherOurs, otherRef = d.set(t)
 				ours.Intersect(otherOurs)
 				ref.Intersect(otherRef)
-			case 11:
+			default:
 				// A set in the middle of the operations must not change
 				// what the builder does next.
 				fuzzSameSet(t, "a set in the middle", ours, ref)

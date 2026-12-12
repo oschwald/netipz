@@ -48,6 +48,8 @@ const (
 )
 
 // Jump4 is a boundary array with a jump table.
+//
+//nolint:govet // The lookup benchmarks ran with this field order.
 type Jump4 struct {
 	b       []uint32
 	offsets []uint32
@@ -125,7 +127,8 @@ func (j *Jump4) Contains(x uint32) bool {
 	}
 }
 
-// ContainsSpan reports whether every key from from to to is in the set.
+// ContainsSpan reports whether every key of the span is in the set. The
+// span starts at from and ends at to.
 // from must not be above to.
 func (j *Jump4) ContainsSpan(from, to uint32) bool {
 	// b[r] is the first boundary above from. The span is in the set if
@@ -134,7 +137,8 @@ func (j *Jump4) ContainsSpan(from, to uint32) bool {
 	return r&1 == 1 && (r == len(j.b) || to < j.b[r])
 }
 
-// OverlapsSpan reports whether any key from from to to is in the set.
+// OverlapsSpan reports whether a key of the span is in the set. The span
+// starts at from and ends at to.
 // from must not be above to.
 func (j *Jump4) OverlapsSpan(from, to uint32) bool {
 	// The span overlaps the set if from is in a range or a range starts
@@ -267,6 +271,8 @@ func (j *Jump4) child(h uint) *Jump4 {
 }
 
 // Jump6 is Jump4 for IPv6 keys.
+//
+//nolint:govet // The lookup benchmarks ran with this field order.
 type Jump6 struct {
 	b           []U128
 	offsets     []uint32
@@ -323,14 +329,16 @@ func (j *Jump6) Contains(x U128) bool {
 	}
 }
 
-// ContainsSpan reports whether every key from from to to is in the set.
+// ContainsSpan reports whether every key of the span is in the set. The
+// span starts at from and ends at to.
 // from must not be above to.
 func (j *Jump6) ContainsSpan(from, to U128) bool {
 	r := j.Rank(from)
 	return r&1 == 1 && (r == len(j.b) || to.Compare(j.b[r]) < 0)
 }
 
-// OverlapsSpan reports whether any key from from to to is in the set.
+// OverlapsSpan reports whether a key of the span is in the set. The span
+// starts at from and ends at to.
 // from must not be above to.
 func (j *Jump6) OverlapsSpan(from, to U128) bool {
 	r := j.Rank(from)

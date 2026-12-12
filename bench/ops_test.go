@@ -154,6 +154,8 @@ func BenchmarkNested(b *testing.B) {
 
 // benchOps runs the operations. toRange converts a generated range to the
 // range type of the package under test.
+//
+//nolint:gocyclo,maintidx // One sub-benchmark for each operation, on one set.
 func benchOps[S setAPI[S, R], R, B any, PB builderAPI[S, R, B]](
 	b *testing.B, fam gen.Family, n int, toRange func(netipx.IPRange) R,
 ) {
@@ -251,6 +253,8 @@ func benchOps[S setAPI[S, R], R, B any, PB builderAPI[S, R, B]](
 					x.Intersect(otherSet)
 				case "Subtract":
 					x.RemoveSet(otherSet)
+				default:
+					b.Fatalf("no operation %q", op)
 				}
 				if _, err := x.IPSet(); err != nil {
 					b.Fatal(err)
@@ -450,6 +454,8 @@ func nestedRanges(keyBits, n int) (ranges []netipx.IPRange, q []netip.Addr, alon
 			k.Hi = 1<<(w-64) - 1
 		case w == 128:
 			k.Hi = ^uint64(0)
+		default:
+			// At 64 bits the key is the one from the start.
 		}
 		out = append(out, netipx.IPRangeFrom(addr(k), addr(k)))
 	}

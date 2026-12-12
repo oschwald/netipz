@@ -24,6 +24,8 @@ const maxPrefixes = 20_000_000
 const maxMMDBRanges = 1_000_000
 
 // An impl is one implementation of an IP set.
+//
+//nolint:govet // The list of implementations reads better with the name first.
 type impl struct {
 	name string
 	// build returns a function that looks up every query and returns the
@@ -210,11 +212,8 @@ func buildMMDB(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
 		panic(err)
 	}
 	for _, r := range ranges {
-		if err := tree.InsertRange(
-			r.From().AsSlice(),
-			r.To().AsSlice(),
-			mmdbtype.Bool(true),
-		); err != nil {
+		err := tree.InsertRange(r.From().AsSlice(), r.To().AsSlice(), mmdbtype.Bool(true))
+		if err != nil {
 			panic(err)
 		}
 	}
