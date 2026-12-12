@@ -5,3 +5,6 @@ locked = true
 [tools]
 go = "latest"
 golangci-lint = "latest"
+node = "latest"
+"github:houseabsolute/precious" = "latest"
+"npm:prettier" = "latest"

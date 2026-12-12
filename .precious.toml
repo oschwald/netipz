@@ -1,0 +1,83 @@
+exclude = [
+  ".mise/**/*",
+]
+
+# The root, conformance and bench are 3 Go modules. golangci-lint works on
+# one module, so each gets its own commands.
+[commands.golangci-lint-fmt]
+type = "both"
+include = "**/*.go"
+exclude = ["conformance/**/*", "bench/**/*"]
+invoke = "once"
+path-args = "none"
+cmd = ["golangci-lint", "fmt"]
+lint-flags = "--diff"
+ok-exit-codes = [0]
+lint-failure-exit-codes = [1]
+
+[commands.golangci-lint]
+type = "both"
+include = "**/*.go"
+exclude = ["conformance/**/*", "bench/**/*"]
+invoke = "once"
+path-args = "none"
+cmd = ["golangci-lint", "run"]
+tidy-flags = "--fix"
+ok-exit-codes = [0]
+lint-failure-exit-codes = [1]
+
+[commands.golangci-lint-fmt-conformance]
+type = "both"
+include = "conformance/**/*.go"
+invoke = "once"
+working-dir.chdir-to = "conformance"
+path-args = "none"
+cmd = ["golangci-lint", "fmt"]
+lint-flags = "--diff"
+ok-exit-codes = [0]
+lint-failure-exit-codes = [1]
+
+[commands.golangci-lint-conformance]
+type = "both"
+include = "conformance/**/*.go"
+invoke = "once"
+working-dir.chdir-to = "conformance"
+path-args = "none"
+cmd = ["golangci-lint", "run"]
+tidy-flags = "--fix"
+ok-exit-codes = [0]
+lint-failure-exit-codes = [1]
+
+[commands.golangci-lint-fmt-bench]
+type = "both"
+include = "bench/**/*.go"
+invoke = "once"
+working-dir.chdir-to = "bench"
+path-args = "none"
+cmd = ["golangci-lint", "fmt"]
+lint-flags = "--diff"
+ok-exit-codes = [0]
+lint-failure-exit-codes = [1]
+
+[commands.golangci-lint-bench]
+type = "both"
+include = "bench/**/*.go"
+invoke = "once"
+working-dir.chdir-to = "bench"
+path-args = "none"
+cmd = ["golangci-lint", "run"]
+tidy-flags = "--fix"
+ok-exit-codes = [0]
+lint-failure-exit-codes = [1]
+
+[commands.prettier]
+type = "both"
+include = ["**/*.md", "**/*.yml", "**/*.yaml"]
+invoke = "once"
+path-args = "file"
+cmd = ["prettier"]
+lint-flags = "--check"
+tidy-flags = "--write"
+ok-exit-codes = [0]
+lint-failure-exit-codes = [1]
+expect-stderr = true
