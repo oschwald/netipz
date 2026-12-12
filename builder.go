@@ -34,15 +34,17 @@ type IPSetBuilder struct {
 	v6 []layout.U128
 
 	// pending4 and pending6 are the ranges that are not in v4 and v6 yet.
-	// All of them are adds, or all of them are removes.
+	// In each of the two, all ranges are adds or all are removes.
 	pending4 []layout.Span[uint32]
 	pending6 []layout.Span[layout.U128]
 
 	// invalid holds one error for each input that was not valid.
 	invalid []error
 
-	// pendingRemove says that the pending ranges are removes.
-	pendingRemove bool
+	// pendingRemove4 and pendingRemove6 say that the pending ranges of
+	// the family are removes.
+	pendingRemove4 bool
+	pendingRemove6 bool
 }
 
 // Clone returns an independent copy of b. A later change to one of the two
@@ -56,9 +58,10 @@ func (b *IPSetBuilder) Clone() *IPSetBuilder {
 		v6: b.v6,
 		// A flush sorts the pending ranges in place, so the copy needs
 		// its own.
-		pending4:      slices.Clone(b.pending4),
-		pending6:      slices.Clone(b.pending6),
-		pendingRemove: b.pendingRemove,
+		pending4:       slices.Clone(b.pending4),
+		pending6:       slices.Clone(b.pending6),
+		pendingRemove4: b.pendingRemove4,
+		pendingRemove6: b.pendingRemove6,
 	}
 }
 
@@ -155,13 +158,22 @@ func (b *IPSetBuilder) pendSpans(
 	remove bool,
 ) {
 	// The order of an add and a remove matters, so the pending ranges of
-	// the other kind go first.
-	if remove != b.pendingRemove {
-		b.flush()
-		b.pendingRemove = remove
+	// the other kind go first. A change in one family cannot affect the
+	// other, so each family has its own pending ranges.
+	if len(v4) > 0 {
+		if remove != b.pendingRemove4 {
+			b.flush4()
+			b.pendingRemove4 = remove
+		}
+		b.pending4 = append(b.pending4, v4...)
 	}
-	b.pending4 = append(b.pending4, v4...)
-	b.pending6 = append(b.pending6, v6...)
+	if len(v6) > 0 {
+		if remove != b.pendingRemove6 {
+			b.flush6()
+			b.pendingRemove6 = remove
+		}
+		b.pending6 = append(b.pending6, v6...)
+	}
 }
 
 // changePrefix is changeAddr for every address of p.
@@ -220,18 +232,33 @@ const smallSetFactor = 16
 // arrays, so a copy of the builder made after a build shares no memory that
 // a later change writes to.
 func (b *IPSetBuilder) flush() {
+	b.flush4()
+	b.flush6()
+}
+
+func (b *IPSetBuilder) flush4() {
+	if len(b.pending4) == 0 {
+		return
+	}
 	op := layout.Union
-	if b.pendingRemove {
+	if b.pendingRemove4 {
 		op = layout.Subtract
 	}
-	if len(b.pending4) > 0 {
-		b.v4 = apply4(b.v4, layout.FromSpans4(b.pending4), op)
-		b.pending4 = nil
+	b.v4 = apply4(b.v4, layout.FromSpans4(b.pending4), op)
+	b.pending4 = nil
+}
+
+// flush6 is flush4 for IPv6.
+func (b *IPSetBuilder) flush6() {
+	if len(b.pending6) == 0 {
+		return
 	}
-	if len(b.pending6) > 0 {
-		b.v6 = apply6(b.v6, layout.FromSpans6(b.pending6), op)
-		b.pending6 = nil
+	op := layout.Union
+	if b.pendingRemove6 {
+		op = layout.Subtract
 	}
+	b.v6 = apply6(b.v6, layout.FromSpans6(b.pending6), op)
+	b.pending6 = nil
 }
 
 // apply4 returns a op b. It does not run a merge if one side is empty.

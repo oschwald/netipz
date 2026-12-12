@@ -260,8 +260,12 @@ func TestEmptySetDoesNotFlush(t *testing.T) {
 	b.Add(addr("192.0.2.1"))
 	b.RemoveSet(new(IPSet))
 	b.AddSet(new(IPSet))
-	if len(b.pending4) != 1 || b.pendingRemove {
-		t.Errorf("the builder has %d pending ranges, remove = %v", len(b.pending4), b.pendingRemove)
+	if len(b.pending4) != 1 || b.pendingRemove4 {
+		t.Errorf(
+			"the builder has %d pending ranges, remove = %v",
+			len(b.pending4),
+			b.pendingRemove4,
+		)
 	}
 	wantRanges(t, build(t, &b), "10.0.0.0-10.255.255.255", "192.0.2.1-192.0.2.1")
 }
@@ -548,3 +552,19 @@ func wantPrefixes(t *testing.T, s *IPSet, want ...string) {
 func addr(s string) netip.Addr  { return netip.MustParseAddr(s) }
 func pfx(s string) netip.Prefix { return netip.MustParsePrefix(s) }
 func rng(s string) IPRange      { return MustParseIPRange(s) }
+
+// An IPv4 change cannot affect an IPv6 change, so a switch from add to
+// remove in one family must not merge the pending ranges of the other.
+func TestOtherFamilyDoesNotFlush(t *testing.T) {
+	var b IPSetBuilder
+	b.Add(addr("2001:db8::1"))
+	b.Add(addr("192.0.2.1"))
+	b.Remove(addr("192.0.2.1"))
+	b.Add(addr("2001:db8::2"))
+	if len(b.pending6) != 2 {
+		t.Errorf("the builder has %d pending IPv6 ranges, want 2", len(b.pending6))
+	}
+	b.Add(addr("192.0.2.2"))
+	b.Remove(addr("2001:db8::2"))
+	wantRanges(t, build(t, &b), "192.0.2.2-192.0.2.2", "2001:db8::1-2001:db8::1")
+}
