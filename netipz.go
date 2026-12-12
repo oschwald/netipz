@@ -207,12 +207,6 @@ func IPRangeFrom(from, to netip.Addr) IPRange {
 	return IPRange{from: from.WithZone(""), to: to.WithZone("")}
 }
 
-// From returns the lowest address of r.
-func (r IPRange) From() netip.Addr { return r.from }
-
-// To returns the highest address of r.
-func (r IPRange) To() netip.Addr { return r.to }
-
 // ParseIPRange parses a range of the form "192.0.2.1-192.0.2.9": 2
 // addresses with a hyphen between them. It returns an error if an address
 // does not parse or if the range is not valid.
@@ -251,6 +245,12 @@ func MustParseIPRange(s string) IPRange {
 	}
 	return r
 }
+
+// From returns the lowest address of r.
+func (r IPRange) From() netip.Addr { return r.from }
+
+// To returns the highest address of r.
+func (r IPRange) To() netip.Addr { return r.to }
 
 // maxRangeText is the length of the longest text form of a range with no
 // zone. A longer text makes append allocate.
