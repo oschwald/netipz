@@ -49,13 +49,13 @@ for IPv4, with no case slower. The tables do not have this gain.
 `Contains` over a batch of 65,536 addresses, half of them in the set, in
 random order. The tables show ns per lookup.
 
-| Column | What it is |
-| --- | --- |
-| netipx | `netipx.IPSet`. From an earlier pass that was not pinned, with `-benchtime 300ms` |
+| Column | What it is                                                                         |
+| ------ | ---------------------------------------------------------------------------------- |
+| netipx | `netipx.IPSet`. From an earlier pass that was not pinned, with `-benchtime 300ms`  |
 | before | The jump table in the commit before "Rework the jump tables for lookup throughput" |
-| jump | The jump table after that commit |
-| now | The exported `IPSet` now |
-| bart | `bart.Lite`, each range inserted as its prefixes |
+| jump   | The jump table after that commit                                                   |
+| now    | The exported `IPSet` now                                                           |
+| bart   | `bart.Lite`, each range inserted as its prefixes                                   |
 
 Input shapes:
 
@@ -66,32 +66,32 @@ Input shapes:
 
 ## Contains, ns per lookup
 
-| Input | netipx | before | jump | now | bart |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| IPv4 Singles, 1,000 | 59 | 8.3 | 5.8 | 4.6 | 9.7 |
-| IPv4 Singles, 100,000 | 114 | 10.1 | 7.2 | 5.3 | 31.3 |
-| IPv4 Singles, 1M | 252 | 17.2 | 14.1 | 11.2 | 60.5 |
-| IPv4 BGP, 1,000 | 58 | 8.6 | 5.4 | 4.2 | 9.6 |
-| IPv4 BGP, 100,000 | 116 | 9.9 | 7.2 | 5.4 | 26.3 |
-| IPv4 BGP, 1M | 237 | 16.0 | 13.4 | 10.4 | 28.1 |
-| IPv4 Unaligned, 1,000 | 63 | 8.4 | 5.6 | 4.3 | 21.6 |
-| IPv4 Unaligned, 100,000 | 114 | 10.1 | 7.3 | 5.5 | 50.0 |
-| IPv4 Unaligned, 1M | 256 | 17.4 | 14.6 | 11.8 | 102.4 |
-| IPv4 Clustered, 1,000 | 59 | 11.6 | 10.3 | 8.0 | 16.4 |
-| IPv4 Clustered, 100,000 | 112 | 22.5 | 12.7 | 9.7 | 23.7 |
-| IPv4 Clustered, 1M | 225 | 35.1 | 23.4 | 18.9 | 42.7 |
-| IPv6 Singles, 1,000 | 60 | 21.6 | 10.1 | 6.9 | 11.5 |
-| IPv6 Singles, 100,000 | 113 | 32.1 | 14.7 | 11.0 | 27.9 |
-| IPv6 Singles, 1M | 263 | 80.2 | 29.4 | 22.4 | 67.0 |
-| IPv6 BGP, 1,000 | 57 | 21.8 | 9.7 | 6.8 | 11.5 |
-| IPv6 BGP, 100,000 | 117 | 32.3 | 14.3 | 10.9 | 27.7 |
-| IPv6 BGP, 1M | 239 | 77.5 | 30.9 | 22.1 | 64.2 |
-| IPv6 Unaligned, 1,000 | 59 | 21.4 | 9.7 | 6.7 | 68.4 |
-| IPv6 Unaligned, 100,000 | 119 | 32.2 | 14.7 | 11.1 | 330.9 |
-| IPv6 Unaligned, 1M | 248 | 78.4 | 30.2 | 22.3 | 528.7 |
-| IPv6 Clustered, 1,000 | 61 | 34.3 | 19.1 | 13.7 | 64.8 |
-| IPv6 Clustered, 100,000 | 113 | 67.3 | 26.2 | 20.7 | 254.2 |
-| IPv6 Clustered, 1M | 238 | 156.8 | 47.5 | 34.6 | 479.6 |
+| Input                   | netipx | before | jump |  now |  bart |
+| ----------------------- | -----: | -----: | ---: | ---: | ----: |
+| IPv4 Singles, 1,000     |     59 |    8.3 |  5.8 |  4.6 |   9.7 |
+| IPv4 Singles, 100,000   |    114 |   10.1 |  7.2 |  5.3 |  31.3 |
+| IPv4 Singles, 1M        |    252 |   17.2 | 14.1 | 11.2 |  60.5 |
+| IPv4 BGP, 1,000         |     58 |    8.6 |  5.4 |  4.2 |   9.6 |
+| IPv4 BGP, 100,000       |    116 |    9.9 |  7.2 |  5.4 |  26.3 |
+| IPv4 BGP, 1M            |    237 |   16.0 | 13.4 | 10.4 |  28.1 |
+| IPv4 Unaligned, 1,000   |     63 |    8.4 |  5.6 |  4.3 |  21.6 |
+| IPv4 Unaligned, 100,000 |    114 |   10.1 |  7.3 |  5.5 |  50.0 |
+| IPv4 Unaligned, 1M      |    256 |   17.4 | 14.6 | 11.8 | 102.4 |
+| IPv4 Clustered, 1,000   |     59 |   11.6 | 10.3 |  8.0 |  16.4 |
+| IPv4 Clustered, 100,000 |    112 |   22.5 | 12.7 |  9.7 |  23.7 |
+| IPv4 Clustered, 1M      |    225 |   35.1 | 23.4 | 18.9 |  42.7 |
+| IPv6 Singles, 1,000     |     60 |   21.6 | 10.1 |  6.9 |  11.5 |
+| IPv6 Singles, 100,000   |    113 |   32.1 | 14.7 | 11.0 |  27.9 |
+| IPv6 Singles, 1M        |    263 |   80.2 | 29.4 | 22.4 |  67.0 |
+| IPv6 BGP, 1,000         |     57 |   21.8 |  9.7 |  6.8 |  11.5 |
+| IPv6 BGP, 100,000       |    117 |   32.3 | 14.3 | 10.9 |  27.7 |
+| IPv6 BGP, 1M            |    239 |   77.5 | 30.9 | 22.1 |  64.2 |
+| IPv6 Unaligned, 1,000   |     59 |   21.4 |  9.7 |  6.7 |  68.4 |
+| IPv6 Unaligned, 100,000 |    119 |   32.2 | 14.7 | 11.1 | 330.9 |
+| IPv6 Unaligned, 1M      |    248 |   78.4 | 30.2 | 22.3 | 528.7 |
+| IPv6 Clustered, 1,000   |     61 |   34.3 | 19.1 | 13.7 |  64.8 |
+| IPv6 Clustered, 100,000 |    113 |   67.3 | 26.2 | 20.7 | 254.2 |
+| IPv6 Clustered, 1M      |    238 |  156.8 | 47.5 | 34.6 | 479.6 |
 
 Geometric mean of before divided by jump: 1.80 on these 24 cells. On the
 48 cells with skewed or sorted queries it is 1.92, and on the 48 cells with
@@ -115,15 +115,15 @@ boundary array on all of them.
 
 Five iterations per cell.
 
-| Input | Implementation | Bytes per range | Build, ns per range |
-| --- | --- | ---: | ---: |
-| IPv4 BGP, 1M | netipx | 48.0 | 318 |
-| IPv4 BGP, 1M | jump | 13.3 | 119 |
-| IPv6 BGP, 1M | netipx | 48.0 | 307 |
-| IPv6 BGP, 1M | jump | 36.2 | 149 |
-| IPv4 Clustered, 1M | jump | 18.8 | 120 |
-| IPv6 Clustered, 1M | jump | 40.6 | 154 |
-| IPv6 Clustered, 1,000 | jump | 46.2 | 76 |
+| Input                 | Implementation | Bytes per range | Build, ns per range |
+| --------------------- | -------------- | --------------: | ------------------: |
+| IPv4 BGP, 1M          | netipx         |            48.0 |                 318 |
+| IPv4 BGP, 1M          | jump           |            13.3 |                 119 |
+| IPv6 BGP, 1M          | netipx         |            48.0 |                 307 |
+| IPv6 BGP, 1M          | jump           |            36.2 |                 149 |
+| IPv4 Clustered, 1M    | jump           |            18.8 |                 120 |
+| IPv6 Clustered, 1M    | jump           |            40.6 |                 154 |
+| IPv6 Clustered, 1,000 | jump           |            46.2 |                  76 |
 
 From the first smoke pass, for scale: `bart` used 710 to 820 bytes per
 range, `netipds` 217, and the MMDB 540 to 1050.
@@ -190,32 +190,32 @@ except IPv4 BGP at 1M (9%) and IPv4 Unaligned at 100,000 (7%) and 1M (23%).
 Pinned. The netipx and `bart` columns are one pass with `-benchtime 1s`.
 "Ours" is the exported `IPSet`. ns per lookup.
 
-| Input | netipx | ours | bart |
-| --- | ---: | ---: | ---: |
-| IPv4 Singles, 1,000 | 55.4 | 3.4 | 4.5 |
-| IPv4 Singles, 100,000 | 111.1 | 4.6 | 17.2 |
-| IPv4 Singles, 1M | 245.6 | 10.2 | 26.1 |
-| IPv4 BGP, 1,000 | 55.4 | 3.2 | 4.5 |
-| IPv4 BGP, 100,000 | 111.4 | 4.6 | 20.4 |
-| IPv4 BGP, 1M | 242.3 | 9.8 | 20.8 |
-| IPv4 Unaligned, 1,000 | 54.6 | 3.3 | 4.1 |
-| IPv4 Unaligned, 100,000 | 112.2 | 4.7 | 24.7 |
-| IPv4 Unaligned, 1M | 243.4 | 10.4 | 46.7 |
-| IPv4 Clustered, 1,000 | 40.8 | 2.8 | 5.2 |
-| IPv4 Clustered, 100,000 | 83.3 | 3.4 | 6.7 |
-| IPv4 Clustered, 1M | 122.5 | 7.3 | 18.8 |
-| IPv6 Singles, 1,000 | 54.5 | 5.5 | 5.5 |
-| IPv6 Singles, 100,000 | 109.8 | 10.2 | 11.1 |
-| IPv6 Singles, 1M | 238.2 | 35.8 | 55.2 |
-| IPv6 BGP, 1,000 | 53.1 | 5.5 | 5.5 |
-| IPv6 BGP, 100,000 | 108.6 | 10.2 | 10.2 |
-| IPv6 BGP, 1M | 245.2 | 35.6 | 53.4 |
-| IPv6 Unaligned, 1,000 | 53.5 | 5.4 | 5.4 |
-| IPv6 Unaligned, 100,000 | 107.2 | 10.2 | 16.0 |
-| IPv6 Unaligned, 1M | 239.9 | 35.5 | 71.9 |
-| IPv6 Clustered, 1,000 | 40.1 | 4.8 | 5.1 |
-| IPv6 Clustered, 100,000 | 82.5 | 6.5 | 12.3 |
-| IPv6 Clustered, 1M | 114.4 | 13.4 | 17.7 |
+| Input                   | netipx | ours | bart |
+| ----------------------- | -----: | ---: | ---: |
+| IPv4 Singles, 1,000     |   55.4 |  3.4 |  4.5 |
+| IPv4 Singles, 100,000   |  111.1 |  4.6 | 17.2 |
+| IPv4 Singles, 1M        |  245.6 | 10.2 | 26.1 |
+| IPv4 BGP, 1,000         |   55.4 |  3.2 |  4.5 |
+| IPv4 BGP, 100,000       |  111.4 |  4.6 | 20.4 |
+| IPv4 BGP, 1M            |  242.3 |  9.8 | 20.8 |
+| IPv4 Unaligned, 1,000   |   54.6 |  3.3 |  4.1 |
+| IPv4 Unaligned, 100,000 |  112.2 |  4.7 | 24.7 |
+| IPv4 Unaligned, 1M      |  243.4 | 10.4 | 46.7 |
+| IPv4 Clustered, 1,000   |   40.8 |  2.8 |  5.2 |
+| IPv4 Clustered, 100,000 |   83.3 |  3.4 |  6.7 |
+| IPv4 Clustered, 1M      |  122.5 |  7.3 | 18.8 |
+| IPv6 Singles, 1,000     |   54.5 |  5.5 |  5.5 |
+| IPv6 Singles, 100,000   |  109.8 | 10.2 | 11.1 |
+| IPv6 Singles, 1M        |  238.2 | 35.8 | 55.2 |
+| IPv6 BGP, 1,000         |   53.1 |  5.5 |  5.5 |
+| IPv6 BGP, 100,000       |  108.6 | 10.2 | 10.2 |
+| IPv6 BGP, 1M            |  245.2 | 35.6 | 53.4 |
+| IPv6 Unaligned, 1,000   |   53.5 |  5.4 |  5.4 |
+| IPv6 Unaligned, 100,000 |  107.2 | 10.2 | 16.0 |
+| IPv6 Unaligned, 1M      |  239.9 | 35.5 | 71.9 |
+| IPv6 Clustered, 1,000   |   40.1 |  4.8 |  5.1 |
+| IPv6 Clustered, 100,000 |   82.5 |  6.5 | 12.3 |
+| IPv6 Clustered, 1M      |  114.4 | 13.4 | 17.7 |
 
 - Against netipx this package is 6.7 to 24.7 times faster. The geometric
   mean is 13.6.
@@ -244,25 +244,25 @@ IPv4 sets with lengths like a routing table. IPv6 gave the same ranking.
 generator returns fewer ranges than n when it cannot place them all, and
 ranges that touch join. The set for n = 1M holds 897,548 IPv4 ranges.
 
-| Operation | n | netipx | ours |
-| --- | ---: | ---: | ---: |
-| Add 1,000 sets of 10 ranges to a builder with n ranges, then build | 1,000 | 2.4 ms | 0.9 ms |
-| | 1M | 352 ms | 9.1 ms |
-| Add 1 address and build again | 1,000 | 0.026 ms | 0.009 ms |
-| | 1M | 39 ms | 7.9 ms |
-| 50 single adds and 50 single removes in turn, then build | 1M | 2,043 ms | 490 ms |
-| Union of 2 sets, per range | 1M | 476 ns | 26 ns |
-| Intersect, per range | 1M | 301 ns | 21 ns |
-| Subtract, per range | 1M | 176 ns | 26 ns |
-| `Overlaps` with a set that shares no address, per range | 1,000 | 11,045 ns | 17 ns |
-| `ContainsPrefix`, IPv4, per query | 1M | 3.3 ms | 8.6 ns |
-| `OverlapsPrefix`, IPv4, per query | 1M | 7.4 ms | 8.9 ns |
-| `Ranges`, IPv4, per range | 1,000 | 3.9 ns | 4.5 ns |
-| | 1M | 11.5 ns | 5.5 ns |
-| `Ranges`, IPv6, per range | 1,000 | 5.8 ns | 6.8 ns |
-| | 1M | 11.5 ns | 7.2 ns |
-| `Prefixes`, IPv4, per range | 1M | 46 ns | 11 ns |
-| `Prefixes`, IPv6, per range | 1M | 49 ns | 15 ns |
+| Operation                                                          |     n |    netipx |     ours |
+| ------------------------------------------------------------------ | ----: | --------: | -------: |
+| Add 1,000 sets of 10 ranges to a builder with n ranges, then build | 1,000 |    2.4 ms |   0.9 ms |
+|                                                                    |    1M |    352 ms |   9.1 ms |
+| Add 1 address and build again                                      | 1,000 |  0.026 ms | 0.009 ms |
+|                                                                    |    1M |     39 ms |   7.9 ms |
+| 50 single adds and 50 single removes in turn, then build           |    1M |  2,043 ms |   490 ms |
+| Union of 2 sets, per range                                         |    1M |    476 ns |    26 ns |
+| Intersect, per range                                               |    1M |    301 ns |    21 ns |
+| Subtract, per range                                                |    1M |    176 ns |    26 ns |
+| `Overlaps` with a set that shares no address, per range            | 1,000 | 11,045 ns |    17 ns |
+| `ContainsPrefix`, IPv4, per query                                  |    1M |    3.3 ms |   8.6 ns |
+| `OverlapsPrefix`, IPv4, per query                                  |    1M |    7.4 ms |   8.9 ns |
+| `Ranges`, IPv4, per range                                          | 1,000 |    3.9 ns |   4.5 ns |
+|                                                                    |    1M |   11.5 ns |   5.5 ns |
+| `Ranges`, IPv6, per range                                          | 1,000 |    5.8 ns |   6.8 ns |
+|                                                                    |    1M |   11.5 ns |   7.2 ns |
+| `Prefixes`, IPv4, per range                                        |    1M |     46 ns |    11 ns |
+| `Prefixes`, IPv6, per range                                        |    1M |     49 ns |    15 ns |
 
 - The first row was 14 times slower than netipx before the builder
   learned to keep the ranges of a small set for one later merge (36 ms and
@@ -303,15 +303,15 @@ that the linker gives the function. With the older text of `ipset.go` or
 of `netipz.go`, each alone, the same code takes 3.2 ns again.
 The largest gains:
 
-| Function | netipx | netipz |
-| --- | ---: | ---: |
-| `AddrNext`, `AddrPrior`, IPv6 | 12.9 ns | 1.5 ns |
-| `RangeOfPrefix`, IPv4 | 16.6 ns | 5.2 ns |
-| `PrefixLastIP`, IPv4 | 6.8 ns | 2.6 ns |
-| `IPRange.Prefix`, IPv4 | 19.3 ns | 6.4 ns |
-| `IPRange.AppendPrefixes`, IPv4, many prefixes | 400 ns | 153 ns |
-| `IPRange.String`, IPv4 | 120 ns, 5 allocations | 23 ns, 1 allocation |
-| `IPRange.IsValid` | 4.2 ns | 3.2 ns |
+| Function                                      |                netipx |              netipz |
+| --------------------------------------------- | --------------------: | ------------------: |
+| `AddrNext`, `AddrPrior`, IPv6                 |               12.9 ns |              1.5 ns |
+| `RangeOfPrefix`, IPv4                         |               16.6 ns |              5.2 ns |
+| `PrefixLastIP`, IPv4                          |                6.8 ns |              2.6 ns |
+| `IPRange.Prefix`, IPv4                        |               19.3 ns |              6.4 ns |
+| `IPRange.AppendPrefixes`, IPv4, many prefixes |                400 ns |              153 ns |
+| `IPRange.String`, IPv4                        | 120 ns, 5 allocations | 23 ns, 1 allocation |
+| `IPRange.IsValid`                             |                4.2 ns |              3.2 ns |
 
 The conversions from `net.IP` and `net.IPNet`, the parsers and the text
 marshalers take the same time in both packages, because both call the
@@ -335,14 +335,14 @@ lookup before it, so the CPU cannot overlap lookups. The step to the next
 index has no branch, and each pass uses each of the 65,536 addresses once.
 ns per lookup.
 
-| Set | netipx | ours | bart |
-| --- | ---: | ---: | ---: |
-| IPv4, 1,000 | 60 | 8.7 | 16.6 |
-| IPv4, 100,000 | 115 | 15.0 | 31.2 |
-| IPv4, 1M | 237 | 37.0 | 32.2 |
-| IPv6, 1,000 | 58 | 11.5 | 17.8 |
-| IPv6, 100,000 | 113 | 24.2 | 47.5 |
-| IPv6, 1M | 243 | 59.6 | 94.5 |
+| Set           | netipx | ours | bart |
+| ------------- | -----: | ---: | ---: |
+| IPv4, 1,000   |     60 |  8.7 | 16.6 |
+| IPv4, 100,000 |    115 | 15.0 | 31.2 |
+| IPv4, 1M      |    237 | 37.0 | 32.2 |
+| IPv6, 1,000   |     58 | 11.5 | 17.8 |
+| IPv6, 100,000 |    113 | 24.2 | 47.5 |
+| IPv6, 1M      |    243 | 59.6 | 94.5 |
 
 A lookup costs 1.7 to 3.5 times what it costs in a batch. `bart` is 13%
 faster for IPv4 at 1M ranges. In every other cell the ranking is the one
@@ -360,24 +360,24 @@ for IPv6 at 1M).
 ns per lookup, half of the queries in the set.
 
 | Ranges | IPv4 netipx | IPv4 ours | IPv6 netipx | IPv6 ours |
-| ---: | ---: | ---: | ---: | ---: |
-| 1 | 9.5 | 2.3 | 10.3 | 3.6 |
-| 4 | 17.3 | 3.6 | 17.8 | 6.4 |
-| 16 | 26.5 | 2.7 | 25.5 | 6.5 |
-| 64 | 36.5 | 3.0 | 34.5 | 5.7 |
-| 256 | 46.2 | 2.9 | 45.2 | 4.9 |
+| -----: | ----------: | --------: | ----------: | --------: |
+|      1 |         9.5 |       2.3 |        10.3 |       3.6 |
+|      4 |        17.3 |       3.6 |        17.8 |       6.4 |
+|     16 |        26.5 |       2.7 |        25.5 |       6.5 |
+|     64 |        36.5 |       3.0 |        34.5 |       5.7 |
+|    256 |        46.2 |       2.9 |        45.2 |       4.9 |
 
 ### Efficiency cores
 
 The same benchmark on the efficiency cores of this CPU, which are a
 different design (`taskset -c 8-11`). ns per lookup, BGP shape.
 
-| Set | netipx | ours | bart |
-| --- | ---: | ---: | ---: |
-| IPv4, 1,000 | 87 | 6.6 | 16.8 |
-| IPv4, 1M | 320 | 11.8 | 55.6 |
-| IPv6, 1,000 | 81 | 10.9 | 18.3 |
-| IPv6, 1M | 315 | 25.2 | 157.8 |
+| Set         | netipx | ours |  bart |
+| ----------- | -----: | ---: | ----: |
+| IPv4, 1,000 |     87 |  6.6 |  16.8 |
+| IPv4, 1M    |    320 | 11.8 |  55.6 |
+| IPv6, 1,000 |     81 | 10.9 |  18.3 |
+| IPv6, 1M    |    315 | 25.2 | 157.8 |
 
 No other CPU was measured, and no ARM CPU.
 
@@ -391,14 +391,14 @@ tables nested 18 deep for IPv6, and a lookup in a set of 100 addresses took
 A lookup now walks at most 3 tables, and the search inside a bucket has no
 branch up to 4,096 boundaries. ns per lookup, and bytes per range:
 
-| Set | netipx | ours | netipx bytes | ours bytes |
-| --- | ---: | ---: | ---: | ---: |
-| IPv4, 100 | 37 | 19 | 51 | 34 |
-| IPv4, 1,000 | 57 | 7.5 | 49 | 24 |
-| IPv6, 100 | 37 | 25 | 52 | 57 |
-| IPv6, 1,000 | 60 | 33 | 49 | 48 |
-| IPv6, 100,000 | 112 | 93 | 48 | 49 |
-| IPv6, 1M | 242 | 187 | 48 | 45 |
+| Set           | netipx | ours | netipx bytes | ours bytes |
+| ------------- | -----: | ---: | -----------: | ---------: |
+| IPv4, 100     |     37 |   19 |           51 |         34 |
+| IPv4, 1,000   |     57 |  7.5 |           49 |         24 |
+| IPv6, 100     |     37 |   25 |           52 |         57 |
+| IPv6, 1,000   |     60 |   33 |           49 |         48 |
+| IPv6, 100,000 |    112 |   93 |           48 |         49 |
+| IPv6, 1M      |    242 |  187 |           48 |         45 |
 
 IPv4 has rows for 100 and 1,000 addresses. From 100,000 addresses the 32
 bits have no room for a second address that is alone in a table, and the

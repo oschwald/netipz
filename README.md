@@ -61,12 +61,12 @@ that still uses netipx, make a new one from `From` and `To`.
 `Contains`, in ns per lookup, with a new random address on each lookup.
 The sets hold prefixes with lengths like a routing table.
 
-| Set | netipx | netipz |
-| --- | ---: | ---: |
-| IPv4, 100,000 prefixes | 112 | 4.7 |
-| IPv4, 1,000,000 prefixes | 237 | 9.9 |
-| IPv6, 100,000 prefixes | 109 | 9.6 |
-| IPv6, 1,000,000 prefixes | 245 | 38 |
+| Set                      | netipx | netipz |
+| ------------------------ | -----: | -----: |
+| IPv4, 100,000 prefixes   |    112 |    4.7 |
+| IPv4, 1,000,000 prefixes |    237 |    9.9 |
+| IPv6, 100,000 prefixes   |    109 |    9.6 |
+| IPv6, 1,000,000 prefixes |    245 |     38 |
 
 Where this package is faster or smaller:
 
