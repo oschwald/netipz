@@ -29,6 +29,11 @@ the state of the machine, and the tables keep their numbers. The 6
 clustered cases with no hit changed the most, by 3.7%. They are not in a
 table.
 
+A later commit, "Convert the IPv6 key inside Contains", removed a function
+call from an IPv6 lookup. Over the 174 lookup cases of the exported
+`IPSet` it is 3.1% faster in the geometric mean: 5.5% for IPv6 and 0.8%
+for IPv4, with no case slower. The tables do not have this gain.
+
 ## Environment
 
 - CPU: Intel Core Ultra 7 265K. The jump, before, and bart columns ran

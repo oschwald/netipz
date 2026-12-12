@@ -103,8 +103,13 @@ func (s *IPSet) Contains(ip netip.Addr) bool {
 	if ip.Is4() {
 		return s.v4.Contains(layout.Key4(ip))
 	}
-	k, ok := layout.Key6NoZone(ip)
-	return ok && s.v6.Contains(k)
+	// This is the body of layout.Key6NoZone. The compiler does not inline
+	// that function, and the call cost 5% of an IPv6 lookup.
+	b := ip.AsSlice()
+	if len(b) != 16 || ip.Zone() != "" {
+		return false
+	}
+	return s.v6.Contains(layout.U128{Hi: binary.BigEndian.Uint64(b), Lo: binary.BigEndian.Uint64(b[8:])})
 }
 
 // ContainsRange reports whether every address of r is in s. It reports false
