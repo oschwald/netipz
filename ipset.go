@@ -126,7 +126,8 @@ func (s *IPSet) ContainsRange(r IPRange) bool {
 	return s.v6.ContainsSpan(sp.From, sp.To)
 }
 
-// ContainsPrefix reports whether every address of p is in s.
+// ContainsPrefix reports whether every address of p is in s. It ignores
+// host bits in p, and it reports false if p is not valid.
 func (s *IPSet) ContainsPrefix(p netip.Prefix) bool {
 	if !p.IsValid() {
 		return false
@@ -148,7 +149,8 @@ func (s *IPSet) Overlaps(b *IPSet) bool {
 	return layout.Overlaps4(a4, b.v4.Bounds()) || layout.Overlaps6(a6, b.v6.Bounds())
 }
 
-// OverlapsRange reports whether at least one address of r is in s.
+// OverlapsRange reports whether at least one address of r is in s. It
+// reports false if r is not valid.
 func (s *IPSet) OverlapsRange(r IPRange) bool {
 	if !r.IsValid() {
 		return false
@@ -161,7 +163,8 @@ func (s *IPSet) OverlapsRange(r IPRange) bool {
 	return s.v6.OverlapsSpan(sp.From, sp.To)
 }
 
-// OverlapsPrefix reports whether at least one address of p is in s.
+// OverlapsPrefix reports whether at least one address of p is in s. It
+// ignores host bits in p, and it reports false if p is not valid.
 func (s *IPSet) OverlapsPrefix(p netip.Prefix) bool {
 	if !p.IsValid() {
 		return false

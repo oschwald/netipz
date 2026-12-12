@@ -19,6 +19,7 @@ import (
 // The methods do not return errors. The builder skips input that is not
 // valid and keeps an error for it. The IPSet method returns those errors.
 //
+// A builder is not safe for use from many goroutines at the same time.
 // Copy a builder with Clone. A copy made by assignment shares memory with
 // the original, and a change to one of the two can show in the other.
 //
@@ -78,7 +79,8 @@ func (b *IPSetBuilder) AddSet(set *IPSet) {
 // Remove takes ip out of the set.
 func (b *IPSetBuilder) Remove(ip netip.Addr) { b.changeAddr(ip, true) }
 
-// RemovePrefix takes every address of p out of the set.
+// RemovePrefix takes every address of p out of the set. It ignores host
+// bits in p.
 func (b *IPSetBuilder) RemovePrefix(p netip.Prefix) { b.changePrefix(p, true) }
 
 // RemoveRange takes every address of r out of the set.
