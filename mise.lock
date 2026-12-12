@@ -2,6 +2,53 @@
 
 lockfile_version = 3
 
+[[tools."github:houseabsolute/precious"]]
+version = "1.0.0"
+backend = "github:houseabsolute/precious"
+specifiers = ["latest"]
+
+[tools."github:houseabsolute/precious"."platforms.linux-arm64"]
+checksum = "sha256:09ed5bc239c32766ae33a9b3e2b62d422bcdaf4ede07f5368386c0b31046d7cb"
+url = "https://github.com/houseabsolute/precious/releases/download/v1.0.0/precious-Linux-musl-arm64.tar.gz"
+url_api = "https://api.github.com/repos/houseabsolute/precious/releases/assets/612772420"
+provenance = "github-attestations"
+
+[tools."github:houseabsolute/precious"."platforms.linux-arm64-musl"]
+checksum = "sha256:09ed5bc239c32766ae33a9b3e2b62d422bcdaf4ede07f5368386c0b31046d7cb"
+url = "https://github.com/houseabsolute/precious/releases/download/v1.0.0/precious-Linux-musl-arm64.tar.gz"
+url_api = "https://api.github.com/repos/houseabsolute/precious/releases/assets/612772420"
+provenance = "github-attestations"
+
+[tools."github:houseabsolute/precious"."platforms.linux-x64"]
+checksum = "sha256:3e16f68f4d4cbd07e89871fc8b3632fd0e4ffd8369949204cafb368d8d2467c9"
+url = "https://github.com/houseabsolute/precious/releases/download/v1.0.0/precious-Linux-musl-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/houseabsolute/precious/releases/assets/612772454"
+provenance = "github-attestations"
+
+[tools."github:houseabsolute/precious"."platforms.linux-x64-musl"]
+checksum = "sha256:3e16f68f4d4cbd07e89871fc8b3632fd0e4ffd8369949204cafb368d8d2467c9"
+url = "https://github.com/houseabsolute/precious/releases/download/v1.0.0/precious-Linux-musl-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/houseabsolute/precious/releases/assets/612772454"
+provenance = "github-attestations"
+
+[tools."github:houseabsolute/precious"."platforms.macos-arm64"]
+checksum = "sha256:0a230683be9c63cc028c6a5c7967ae64b80af1710c01b02a199fb0a67b9d3723"
+url = "https://github.com/houseabsolute/precious/releases/download/v1.0.0/precious-macOS-arm64.tar.gz"
+url_api = "https://api.github.com/repos/houseabsolute/precious/releases/assets/612772505"
+provenance = "github-attestations"
+
+[tools."github:houseabsolute/precious"."platforms.macos-x64"]
+checksum = "sha256:e83121fb28e048b680a6ebe91367eab8eb56708ae6c19e802182074bfebb79ad"
+url = "https://github.com/houseabsolute/precious/releases/download/v1.0.0/precious-macOS-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/houseabsolute/precious/releases/assets/612772511"
+provenance = "github-attestations"
+
+[tools."github:houseabsolute/precious"."platforms.windows-x64"]
+checksum = "sha256:f3f11d4b7c8825b2e834f6cec4c24405163031dbf3000bc1e1596d844d1151d5"
+url = "https://github.com/houseabsolute/precious/releases/download/v1.0.0/precious-Windows-msvc-x86_64.zip"
+url_api = "https://api.github.com/repos/houseabsolute/precious/releases/assets/612772499"
+provenance = "github-attestations"
+
 [[tools.go]]
 version = "1.27.5"
 backend = "core:go"
@@ -81,3 +128,42 @@ checksum = "sha256:cd7ea6063c95de245e17e5246e42bdc14bb221792c429dbd239ab3a6ade6c
 url = "https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-windows-amd64.zip"
 url_api = "https://api.github.com/repos/golangci/golangci-lint/releases/assets/647132900"
 provenance = "github-attestations"
+
+[[tools.node]]
+version = "26.15.0"
+backend = "core:node"
+specifiers = ["latest"]
+
+[tools.node."platforms.linux-arm64"]
+checksum = "sha256:7fee839b2ac4e5f1ed4cf56c2e484b317e9ca8e06b7829fa10ba465a98251e67"
+url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-arm64.tar.gz"
+
+[tools.node."platforms.linux-arm64-musl"]
+checksum = "sha256:0627d69272f0f6a5e039ab6181886a58fb61c2a4f01f7988c04393551133008c"
+url = "https://unofficial-builds.nodejs.org/download/release/v26.15.0/node-v26.15.0-linux-arm64-musl.tar.gz"
+
+[tools.node."platforms.linux-x64"]
+checksum = "sha256:a531f5c08156828506cb0db029ef0ed4c4411482a2961763bcb1408ff2dbc0c0"
+url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.gz"
+
+[tools.node."platforms.linux-x64-musl"]
+checksum = "sha256:533401eda25d4f517d668d1f93bc586eca1e120ca9d68f966518fd4268cfa352"
+url = "https://unofficial-builds.nodejs.org/download/release/v26.15.0/node-v26.15.0-linux-x64-musl.tar.gz"
+
+[tools.node."platforms.macos-arm64"]
+checksum = "sha256:6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406"
+url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-arm64.tar.gz"
+
+[tools.node."platforms.macos-x64"]
+checksum = "sha256:4cb7bb2d4757f21159359588d340a77df31c6055af4948e0891de910474f7f06"
+url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-x64.tar.gz"
+
+[tools.node."platforms.windows-x64"]
+checksum = "sha256:879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53"
+url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-win-x64.zip"
+
+[[tools."npm:prettier"]]
+version = "3.10.2"
+aube = { path = ".mise/locks/npm-prettier/3.10.2", digest = "sha256:209c0e8400414cc9892572f8300eacebc8f0fb37c406e8e664dc523dc6c240b4" }
+backend = "npm:prettier"
+specifiers = ["latest"]
