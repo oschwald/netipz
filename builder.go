@@ -129,7 +129,10 @@ func (b *IPSetBuilder) IPSet() (*IPSet, error) {
 // changeAddr puts ip in the set, or takes it out if remove is true.
 func (b *IPSetBuilder) changeAddr(ip netip.Addr, remove bool) {
 	if !ip.IsValid() {
-		b.invalid = append(b.invalid, errors.New("netipz: "+opName(remove)+" of an address that is not valid"))
+		b.invalid = append(
+			b.invalid,
+			errors.New("netipz: "+opName(remove)+" of an address that is not valid"),
+		)
 		return
 	}
 	b.pend(IPRangeFrom(ip, ip), remove)
@@ -144,7 +147,11 @@ func (b *IPSetBuilder) pend(r IPRange, remove bool) {
 	}
 }
 
-func (b *IPSetBuilder) pendSpans(v4 []layout.Span[uint32], v6 []layout.Span[layout.U128], remove bool) {
+func (b *IPSetBuilder) pendSpans(
+	v4 []layout.Span[uint32],
+	v6 []layout.Span[layout.U128],
+	remove bool,
+) {
 	// The order of an add and a remove matters, so the pending ranges of
 	// the other kind go first.
 	if remove != b.pendingRemove {
@@ -159,7 +166,11 @@ func (b *IPSetBuilder) pendSpans(v4 []layout.Span[uint32], v6 []layout.Span[layo
 func (b *IPSetBuilder) changePrefix(p netip.Prefix, remove bool) {
 	if !p.IsValid() {
 		b.invalid = append(b.invalid, fmt.Errorf(
-			"netipz: %sPrefix of %v/%d, which is not a valid prefix", opName(remove), p.Addr(), p.Bits()))
+			"netipz: %sPrefix of %v/%d, which is not a valid prefix",
+			opName(remove),
+			p.Addr(),
+			p.Bits(),
+		))
 		return
 	}
 	b.pend(RangeOfPrefix(p), remove)
@@ -169,7 +180,11 @@ func (b *IPSetBuilder) changePrefix(p netip.Prefix, remove bool) {
 func (b *IPSetBuilder) changeRange(r IPRange, remove bool) {
 	if !r.IsValid() {
 		b.invalid = append(b.invalid, fmt.Errorf(
-			"netipz: %sRange of %v to %v, which is not a valid range", opName(remove), r.From(), r.To()))
+			"netipz: %sRange of %v to %v, which is not a valid range",
+			opName(remove),
+			r.From(),
+			r.To(),
+		))
 		return
 	}
 	b.pend(r, remove)

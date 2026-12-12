@@ -47,7 +47,12 @@ func BenchmarkOps(b *testing.B) {
 		for _, n := range []int{1000, 100_000, 1_000_000} {
 			name := fmt.Sprintf("fam=%v/n=%d", fam, n)
 			b.Run(name+"/impl=netipx", func(b *testing.B) {
-				benchOps[*netipx.IPSet, netipx.IPRange, netipx.IPSetBuilder](b, fam, n, func(r netipx.IPRange) netipx.IPRange { return r })
+				benchOps[*netipx.IPSet, netipx.IPRange, netipx.IPSetBuilder](
+					b,
+					fam,
+					n,
+					func(r netipx.IPRange) netipx.IPRange { return r },
+				)
 			})
 			b.Run(name+"/impl=public", func(b *testing.B) {
 				benchOps[*netipz.IPSet, netipz.IPRange, netipz.IPSetBuilder](b, fam, n, ourRange)
@@ -84,7 +89,10 @@ func BenchmarkSmall(b *testing.B) {
 						for b.Loop() {
 							sink += lookup(q)
 						}
-						b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/queryBatch, "ns/lookup")
+						b.ReportMetric(
+							float64(b.Elapsed().Nanoseconds())/float64(b.N)/queryBatch,
+							"ns/lookup",
+						)
 					})
 				}
 			})
@@ -101,7 +109,9 @@ func BenchmarkNested(b *testing.B) {
 				b.Run(fmt.Sprintf("bits=%d/n=%d/input=%s", keyBits, n, input), func(b *testing.B) {
 					ranges, q, alone := nestedRanges(keyBits, n)
 					if input == "nested" && alone < 2 {
-						b.Skip("the address space has no room to nest the tables of a set of this size")
+						b.Skip(
+							"the address space has no room to nest the tables of a set of this size",
+						)
 					}
 					if input == "random" {
 						fam := gen.V4
@@ -122,8 +132,18 @@ func BenchmarkNested(b *testing.B) {
 							for b.Loop() {
 								sink += lookup(q)
 							}
-							b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/queryBatch, "ns/lookup")
-							b.ReportMetric(float64(int64(after.HeapAlloc)-int64(before.HeapAlloc))/float64(len(ranges)), "B/range")
+							b.ReportMetric(
+								float64(b.Elapsed().Nanoseconds())/float64(b.N)/queryBatch,
+								"ns/lookup",
+							)
+							b.ReportMetric(
+								float64(
+									int64(after.HeapAlloc)-int64(before.HeapAlloc),
+								)/float64(
+									len(ranges),
+								),
+								"B/range",
+							)
 						})
 					}
 				})
@@ -134,7 +154,7 @@ func BenchmarkNested(b *testing.B) {
 
 // benchOps runs the operations. toRange converts a generated range to the
 // range type of the package under test.
-func benchOps[S setAPI[S, R], R any, B any, PB builderAPI[S, R, B]](
+func benchOps[S setAPI[S, R], R, B any, PB builderAPI[S, R, B]](
 	b *testing.B, fam gen.Family, n int, toRange func(netipx.IPRange) R,
 ) {
 	ranges := gen.Ranges(gen.BGP, fam, n, seed)
@@ -286,7 +306,10 @@ func benchOps[S setAPI[S, R], R any, B any, PB builderAPI[S, R, B]](
 				}
 			}
 		}
-		b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(len(prefixes)), "ns/query")
+		b.ReportMetric(
+			float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(len(prefixes)),
+			"ns/query",
+		)
 	})
 	b.Run("op=OverlapsPrefix", func(b *testing.B) {
 		for b.Loop() {
@@ -296,7 +319,10 @@ func benchOps[S setAPI[S, R], R any, B any, PB builderAPI[S, R, B]](
 				}
 			}
 		}
-		b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(len(prefixes)), "ns/query")
+		b.ReportMetric(
+			float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(len(prefixes)),
+			"ns/query",
+		)
 	})
 
 	b.Run("op=Ranges", func(b *testing.B) {
@@ -372,7 +398,12 @@ func benchLatency(b *testing.B, fam gen.Family, n int) {
 // checkedLookup builds the implementation with the given name. It stops
 // the benchmark if the implementation cannot hold the input, or if its
 // count of hits for q is not the count that netipx gets.
-func checkedLookup(b *testing.B, name string, ranges []netipx.IPRange, q []netip.Addr) func([]netip.Addr) int {
+func checkedLookup(
+	b *testing.B,
+	name string,
+	ranges []netipx.IPRange,
+	q []netip.Addr,
+) func([]netip.Addr) int {
 	b.Helper()
 	for _, im := range impls {
 		if im.name != name {

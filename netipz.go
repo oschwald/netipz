@@ -222,7 +222,9 @@ func ParseIPRange(s string) (IPRange, error) {
 	}
 	from, err := netip.ParseAddr(first)
 	if err != nil {
-		return IPRange{}, errors.New("netipz: first address of " + strconv.Quote(s) + ": " + err.Error())
+		return IPRange{}, errors.New(
+			"netipz: first address of " + strconv.Quote(s) + ": " + err.Error(),
+		)
 	}
 	to, err := netip.ParseAddr(last)
 	if err != nil {
@@ -251,7 +253,9 @@ func MustParseIPRange(s string) IPRange {
 
 // maxRangeText is the length of the longest text form of a range with no
 // zone. A longer text makes append allocate.
-const maxRangeText = len("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")
+const maxRangeText = len(
+	"ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+)
 
 // String returns r in the form that ParseIPRange takes. It returns
 // "zero IPRange" if an address of r is not valid, and "invalid IPRange" if
@@ -360,7 +364,8 @@ func (r IPRange) Prefix() (p netip.Prefix, ok bool) {
 	// bits. They must be all zeros in From and all ones in To.
 	hostBits := len128(layout.U128{Hi: from.Hi ^ to.Hi, Lo: from.Lo ^ to.Lo})
 	host := lowBits(hostBits)
-	if from.Hi&host.Hi != 0 || from.Lo&host.Lo != 0 || to.Hi&host.Hi != host.Hi || to.Lo&host.Lo != host.Lo {
+	if from.Hi&host.Hi != 0 || from.Lo&host.Lo != 0 || to.Hi&host.Hi != host.Hi ||
+		to.Lo&host.Lo != host.Lo {
 		return netip.Prefix{}, false
 	}
 	return keyPrefix(from, hostBits, r.from.Is4()), true
@@ -393,7 +398,11 @@ func nextOfInvalid(ip netip.Addr) netip.Addr {
 // is in the low 32 bits.
 func (r IPRange) keys() (from, to layout.U128) {
 	if r.from.Is4() {
-		return layout.U128{Lo: uint64(layout.Key4(r.from))}, layout.U128{Lo: uint64(layout.Key4(r.to))}
+		return layout.U128{
+			Lo: uint64(layout.Key4(r.from)),
+		}, layout.U128{
+			Lo: uint64(layout.Key4(r.to)),
+		}
 	}
 	return layout.Key6(r.from), layout.Key6(r.to)
 }

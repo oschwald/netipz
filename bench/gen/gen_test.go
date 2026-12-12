@@ -134,7 +134,8 @@ func TestMissesWithTheSeedOfTheRanges(t *testing.T) {
 	after := 0
 	for _, ip := range Queries(ranges, V4, Uniform, 0, n, 7) {
 		k := layout.Key4(ip)
-		if in[layout.Addr4(k-1)] || in[layout.Addr4(k-2)] || in[layout.Addr4(k-3)] || in[layout.Addr4(k-4)] {
+		if in[layout.Addr4(k-1)] || in[layout.Addr4(k-2)] || in[layout.Addr4(k-3)] ||
+			in[layout.Addr4(k-4)] {
 			after++
 		}
 	}

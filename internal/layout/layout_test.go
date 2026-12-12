@@ -191,7 +191,13 @@ func TestMerge4(t *testing.T) {
 		{"intersect nil", a, nil, Intersect, nil},
 		{"subtract from nil", nil, a, Subtract, nil},
 		{"union open end", []uint32{0xFFFFFFF0}, []uint32{5, 9}, Union, []uint32{5, 9, 0xFFFFFFF0}},
-		{"subtract from open end", []uint32{100}, []uint32{200, 300}, Subtract, []uint32{100, 200, 300}},
+		{
+			"subtract from open end",
+			[]uint32{100},
+			[]uint32{200, 300},
+			Subtract,
+			[]uint32{100, 200, 300},
+		},
 		{"intersect open ends", []uint32{100}, []uint32{200}, Intersect, []uint32{200}},
 		{"union adjacent", []uint32{10, 20}, []uint32{20, 30}, Union, []uint32{10, 30}},
 		{"subtract middle", []uint32{10, 41}, []uint32{20, 30}, Subtract, []uint32{10, 20, 30, 41}},
@@ -358,14 +364,19 @@ func TestJumpChildrenSpanWords(t *testing.T) {
 		}
 	}
 	if len(j.kids.tables) < 100 || words < 40 {
-		t.Errorf("got %d children in %d words, want at least 100 children in 40 words", len(j.kids.tables), words)
+		t.Errorf(
+			"got %d children in %d words, want at least 100 children in 40 words",
+			len(j.kids.tables),
+			words,
+		)
 	}
 }
 
 // An empty array and no array give the same table, so that two equal sets
 // are also equal for reflect.DeepEqual.
 func TestJumpOfEmptyArray(t *testing.T) {
-	if !reflect.DeepEqual(NewJump4([]uint32{}), NewJump4(nil)) || NewJump4([]uint32{}).Bounds() != nil {
+	if !reflect.DeepEqual(NewJump4([]uint32{}), NewJump4(nil)) ||
+		NewJump4([]uint32{}).Bounds() != nil {
 		t.Error("the IPv4 table keeps an empty array")
 	}
 	if !reflect.DeepEqual(NewJump6([]U128{}), NewJump6(nil)) || NewJump6([]U128{}).Bounds() != nil {
@@ -536,7 +547,10 @@ func testContains6(t *testing.T, build func(b []U128) (contains func(U128) bool)
 	dense := make([]Span[U128], 1000)
 	for i := range dense {
 		lo := rng.Uint64N(1 << 20)
-		dense[i] = Span[U128]{U128{0x20010db800000000, lo}, U128{0x20010db800000000, lo + rng.Uint64N(8)}}
+		dense[i] = Span[U128]{
+			U128{0x20010db800000000, lo},
+			U128{0x20010db800000000, lo + rng.Uint64N(8)},
+		}
 	}
 
 	// 100 single addresses that differ only in the lowest 8 bits.

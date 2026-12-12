@@ -65,7 +65,10 @@ func BenchmarkContains(b *testing.B) {
 							for b.Loop() {
 								sink += lookup(q)
 							}
-							b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/queryBatch, "ns/lookup")
+							b.ReportMetric(
+								float64(b.Elapsed().Nanoseconds())/float64(b.N)/queryBatch,
+								"ns/lookup",
+							)
 						})
 					}
 				})
@@ -124,7 +127,10 @@ func BenchmarkBuild(b *testing.B) {
 					for b.Loop() {
 						im.build(ranges)
 					}
-					b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(built), "ns/range")
+					b.ReportMetric(
+						float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(built),
+						"ns/range",
+					)
 
 					var before, after runtime.MemStats
 					runtime.GC()
@@ -132,7 +138,10 @@ func BenchmarkBuild(b *testing.B) {
 					lookup, _ := im.build(ranges)
 					runtime.GC()
 					runtime.ReadMemStats(&after)
-					b.ReportMetric((float64(after.HeapAlloc)-float64(before.HeapAlloc))/float64(built), "B/range")
+					b.ReportMetric(
+						(float64(after.HeapAlloc)-float64(before.HeapAlloc))/float64(built),
+						"B/range",
+					)
 					runtime.KeepAlive(lookup)
 				})
 			}
@@ -180,8 +189,11 @@ func inputCells() []inputCell {
 func queryCells() []queryCell {
 	if !fullGrid {
 		return []queryCell{
-			{gen.Uniform, 0.5}, {gen.Skewed, 0.5}, {gen.Sorted, 0.5},
-			{gen.Uniform, 0}, {gen.Uniform, 1},
+			{gen.Uniform, 0.5},
+			{gen.Skewed, 0.5},
+			{gen.Sorted, 0.5},
+			{gen.Uniform, 0},
+			{gen.Uniform, 1},
 		}
 	}
 	var cells []queryCell

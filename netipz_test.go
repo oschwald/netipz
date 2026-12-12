@@ -160,7 +160,10 @@ func TestIPRangePrefixes(t *testing.T) {
 		{"255.255.255.254-255.255.255.255", []string{"255.255.255.254/31"}},
 		{"::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", []string{"::/0"}},
 		{"fd00::-fd00::ffff:ffff:ffff:ffff", []string{"fd00::/64"}},
-		{"fd00::ffff:ffff:ffff:ffff-fd00:0:0:1::", []string{"fd00::ffff:ffff:ffff:ffff/128", "fd00:0:0:1::/128"}},
+		{
+			"fd00::ffff:ffff:ffff:ffff-fd00:0:0:1::",
+			[]string{"fd00::ffff:ffff:ffff:ffff/128", "fd00:0:0:1::/128"},
+		},
 		{"::ffff:10.0.0.0-::ffff:10.0.0.255", []string{"::ffff:10.0.0.0/120"}},
 	}
 	for _, tt := range tests {
@@ -331,10 +334,20 @@ func TestFromStdIP(t *testing.T) {
 }
 
 func TestFromStdAddr(t *testing.T) {
-	if got, ok := FromStdAddr(net.ParseIP("10.0.0.1"), 80, ""); !ok || got != netip.MustParseAddrPort("10.0.0.1:80") {
+	if got, ok := FromStdAddr(
+		net.ParseIP("10.0.0.1"),
+		80,
+		"",
+	); !ok ||
+		got != netip.MustParseAddrPort("10.0.0.1:80") {
 		t.Errorf("got %v, %v", got, ok)
 	}
-	if got, ok := FromStdAddr(net.ParseIP("fe80::1"), 65535, "eth0"); !ok || got != netip.MustParseAddrPort("[fe80::1%eth0]:65535") {
+	if got, ok := FromStdAddr(
+		net.ParseIP("fe80::1"),
+		65535,
+		"eth0",
+	); !ok ||
+		got != netip.MustParseAddrPort("[fe80::1%eth0]:65535") {
 		t.Errorf("got %v, %v", got, ok)
 	}
 	bad := []struct {

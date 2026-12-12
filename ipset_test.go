@@ -15,7 +15,13 @@ func TestBuilderOrder(t *testing.T) {
 	b.AddPrefix(pfx("10.0.0.0/8"))
 	b.RemovePrefix(pfx("10.1.0.0/16"))
 	b.AddPrefix(pfx("10.1.2.0/24"))
-	wantRanges(t, build(t, &b), "10.0.0.0-10.0.255.255", "10.1.2.0-10.1.2.255", "10.2.0.0-10.255.255.255")
+	wantRanges(
+		t,
+		build(t, &b),
+		"10.0.0.0-10.0.255.255",
+		"10.1.2.0-10.1.2.255",
+		"10.2.0.0-10.255.255.255",
+	)
 }
 
 func TestBuilderSetOps(t *testing.T) {
@@ -270,7 +276,11 @@ func TestBuilderDropsPendingBuffers(t *testing.T) {
 	}
 	build(t, &b)
 	if cap(b.pending4) > 0 || cap(b.pending6) > 0 {
-		t.Errorf("the builder keeps room for %d and %d pending ranges", cap(b.pending4), cap(b.pending6))
+		t.Errorf(
+			"the builder keeps room for %d and %d pending ranges",
+			cap(b.pending4),
+			cap(b.pending6),
+		)
 	}
 }
 
@@ -303,7 +313,13 @@ func TestEqualSetsAreDeepEqual(t *testing.T) {
 }
 
 func TestContains(t *testing.T) {
-	s := setOf(t, "10.0.0.0/8", "255.255.255.255/32", "fd00::/8", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128")
+	s := setOf(
+		t,
+		"10.0.0.0/8",
+		"255.255.255.255/32",
+		"fd00::/8",
+		"ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128",
+	)
 	for _, ip := range []string{
 		"10.0.0.0", "10.255.255.255", "255.255.255.255", "fd00::1",
 		"ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
@@ -342,15 +358,22 @@ func TestContainsDoesNotAllocate(t *testing.T) {
 	// the compiler inlines netip.Addr.AsSlice. A debugger turns that off.
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		for _, st := range bi.Settings {
-			if st.Key == "-gcflags" && slices.Contains(strings.FieldsFunc(st.Value, func(r rune) bool { return r == '=' || r == ' ' }), "-l") {
-				t.Skip("the build has -gcflags=-l, and a lookup allocates if the compiler does not inline")
+			if st.Key == "-gcflags" &&
+				slices.Contains(
+					strings.FieldsFunc(st.Value, func(r rune) bool { return r == '=' || r == ' ' }),
+					"-l",
+				) {
+				t.Skip(
+					"the build has -gcflags=-l, and a lookup allocates if the compiler does not inline",
+				)
 			}
 		}
 	}
 	s := setOf(t, "10.0.0.0/8", "fe80::/10")
 	for _, ip := range []netip.Addr{
 		addr("10.1.2.3"), addr("fe80::1"), addr("fe80::1%enp0s31f6"),
-		addr("fe80::1%a-zone-that-is-longer-than-an-interface-name"), {},
+		addr("fe80::1%a-zone-that-is-longer-than-an-interface-name"),
+		{},
 	} {
 		if n := testing.AllocsPerRun(100, func() { s.Contains(ip) }); n != 0 {
 			t.Errorf("Contains(%v) made %v allocations", ip, n)
@@ -392,9 +415,17 @@ func TestRangeAndPrefixQueries(t *testing.T) {
 	check("OverlapsPrefix(invalid)", s.OverlapsPrefix(netip.Prefix{}), false)
 	check("ContainsRange(10.0.0.5-10.0.1.5)", s.ContainsRange(rng("10.0.0.5-10.0.1.5")), true)
 	check("ContainsRange(10.0.0.5-10.0.2.0)", s.ContainsRange(rng("10.0.0.5-10.0.2.0")), false)
-	check("ContainsRange(250.0.0.0-255.255.255.255)", s.ContainsRange(rng("250.0.0.0-255.255.255.255")), true)
+	check(
+		"ContainsRange(250.0.0.0-255.255.255.255)",
+		s.ContainsRange(rng("250.0.0.0-255.255.255.255")),
+		true,
+	)
 	check("OverlapsRange(9.0.0.0-10.0.0.0)", s.OverlapsRange(rng("9.0.0.0-10.0.0.0")), true)
-	check("OverlapsRange(9.0.0.0-9.255.255.255)", s.OverlapsRange(rng("9.0.0.0-9.255.255.255")), false)
+	check(
+		"OverlapsRange(9.0.0.0-9.255.255.255)",
+		s.OverlapsRange(rng("9.0.0.0-9.255.255.255")),
+		false,
+	)
 
 	// A range with From after To is not valid. netipx reports true for
 	// ContainsRange here. This package reports false.
@@ -461,7 +492,11 @@ func TestRangesOfLargeIPv6Set(t *testing.T) {
 		ip := netip.AddrFrom16([16]byte{0: 0xfd, 13: byte(i >> 8), 14: byte(i)})
 		want = append(want, IPRangeFrom(ip, ip.Next().Next()))
 	}
-	want = append(want, rng("fe00::-fe00::ffff:ffff:ffff:ffff"), rng("ffff::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"))
+	want = append(
+		want,
+		rng("fe00::-fe00::ffff:ffff:ffff:ffff"),
+		rng("ffff::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
+	)
 	for _, r := range want {
 		b.AddRange(r)
 	}

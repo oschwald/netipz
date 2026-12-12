@@ -37,26 +37,32 @@ func BenchmarkWindowSize(b *testing.B) {
 				offsets[h] += offsets[h-1]
 			}
 			w := cfg.window
-			b.Run(fmt.Sprintf("n=%d/bucketBits=%d/window=%d", n, cfg.bucketBits, w), func(b *testing.B) {
-				for b.Loop() {
-					s := 0
-					for _, x := range q {
-						h := x >> shift
-						lo, hi := int(offsets[h]), int(offsets[h+1])
-						if hi-lo > w || lo+w > len(bounds) {
-							s += lo + Rank4(bounds[lo:hi], x)
-							continue
+			b.Run(
+				fmt.Sprintf("n=%d/bucketBits=%d/window=%d", n, cfg.bucketBits, w),
+				func(b *testing.B) {
+					for b.Loop() {
+						s := 0
+						for _, x := range q {
+							h := x >> shift
+							lo, hi := int(offsets[h]), int(offsets[h+1])
+							if hi-lo > w || lo+w > len(bounds) {
+								s += lo + Rank4(bounds[lo:hi], x)
+								continue
+							}
+							above := 0
+							for _, k := range bounds[lo : lo+w] {
+								above += int((uint64(x) - uint64(k)) >> 63)
+							}
+							s += lo + w - above
 						}
-						above := 0
-						for _, k := range bounds[lo : lo+w] {
-							above += int((uint64(x) - uint64(k)) >> 63)
-						}
-						s += lo + w - above
+						floorSink += s
 					}
-					floorSink += s
-				}
-				b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(len(q)), "ns/lookup")
-			})
+					b.ReportMetric(
+						float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(len(q)),
+						"ns/lookup",
+					)
+				},
+			)
 		}
 	}
 }

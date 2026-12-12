@@ -5,8 +5,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/oschwald/netipz"
 	"go4.org/netipx"
+
+	"github.com/oschwald/netipz"
 )
 
 // FuzzAgainstNetipx applies the operations that the input encodes to a
@@ -18,8 +19,54 @@ func FuzzAgainstNetipx(f *testing.F) {
 	f.Add([]byte{1, 0x60, 0x00, 123, 4, 0x61, 0x00, 128, 5, 0x62, 0x00, 0x62, 0xff, 6})
 	f.Add([]byte{6, 7, 0, 0xb0, 0, 0, 0xc0, 0, 8, 2, 0x00, 0x00, 0x0f, 0xff, 0xd0, 0, 0xe0, 0, 0})
 	f.Add([]byte{1, 0x00, 0x00, 20, 9, 1, 0x02, 0x00, 0x03, 0xff, 0, 10, 0, 0x01, 0x00, 0x01, 0x80})
-	f.Add([]byte{2, 0x09, 0x10, 0x01, 0x10, 2, 0x01, 0x00, 0x60, 0x00, 0, 0xf0, 0, 1, 0x10, 0x07, 3, 11, 0xe0, 1})
-	f.Add([]byte{2, 0x01, 0x00, 0x01, 0xff, 10, 0, 0x01, 0x40, 0x01, 0x80, 1, 0xf0, 0, 140, 11, 7, 0, 0x02, 0x02})
+	f.Add(
+		[]byte{
+			2,
+			0x09,
+			0x10,
+			0x01,
+			0x10,
+			2,
+			0x01,
+			0x00,
+			0x60,
+			0x00,
+			0,
+			0xf0,
+			0,
+			1,
+			0x10,
+			0x07,
+			3,
+			11,
+			0xe0,
+			1,
+		},
+	)
+	f.Add(
+		[]byte{
+			2,
+			0x01,
+			0x00,
+			0x01,
+			0xff,
+			10,
+			0,
+			0x01,
+			0x40,
+			0x01,
+			0x80,
+			1,
+			0xf0,
+			0,
+			140,
+			11,
+			7,
+			0,
+			0x02,
+			0x02,
+		},
+	)
 
 	universe := fuzzUniverse()
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -97,16 +144,40 @@ func FuzzAgainstNetipx(f *testing.F) {
 			// package reports false.
 			wantContains := r.IsValid() && want.ContainsRange(refRange(r))
 			if g := got.ContainsRange(r); g != wantContains {
-				t.Fatalf("ContainsRange(%v) = %v, want %v. Ranges: %v", r, g, wantContains, want.Ranges())
+				t.Fatalf(
+					"ContainsRange(%v) = %v, want %v. Ranges: %v",
+					r,
+					g,
+					wantContains,
+					want.Ranges(),
+				)
 			}
 			if g, w := got.OverlapsRange(r), want.OverlapsRange(refRange(r)); g != w {
-				t.Fatalf("OverlapsRange(%v) = %v, netipx has %v. Ranges: %v", r, g, w, want.Ranges())
+				t.Fatalf(
+					"OverlapsRange(%v) = %v, netipx has %v. Ranges: %v",
+					r,
+					g,
+					w,
+					want.Ranges(),
+				)
 			}
 			if g, w := got.ContainsPrefix(p), want.ContainsPrefix(p); g != w {
-				t.Fatalf("ContainsPrefix(%v) = %v, netipx has %v. Ranges: %v", p, g, w, want.Ranges())
+				t.Fatalf(
+					"ContainsPrefix(%v) = %v, netipx has %v. Ranges: %v",
+					p,
+					g,
+					w,
+					want.Ranges(),
+				)
 			}
 			if g, w := got.OverlapsPrefix(p), want.OverlapsPrefix(p); g != w {
-				t.Fatalf("OverlapsPrefix(%v) = %v, netipx has %v. Ranges: %v", p, g, w, want.Ranges())
+				t.Fatalf(
+					"OverlapsPrefix(%v) = %v, netipx has %v. Ranges: %v",
+					p,
+					g,
+					w,
+					want.Ranges(),
+				)
 			}
 		}
 
@@ -124,13 +195,25 @@ func FuzzAgainstNetipx(f *testing.F) {
 			p, rest, ok := got.RemoveFreePrefix(bits)
 			wantP, wantRest, wantOK := want.RemoveFreePrefix(bits)
 			if p != wantP || ok != wantOK {
-				t.Fatalf("RemoveFreePrefix(%d) = %v, %v. netipx has %v, %v", bits, p, ok, wantP, wantOK)
+				t.Fatalf(
+					"RemoveFreePrefix(%d) = %v, %v. netipx has %v, %v",
+					bits,
+					p,
+					ok,
+					wantP,
+					wantOK,
+				)
 			}
 			fuzzSameRanges(t, "the rest after RemoveFreePrefix", rest, wantRest)
 			// A caller can write to the new set, so it matters whether
 			// the set is the receiver.
 			if (rest == got) != (wantRest == want) {
-				t.Fatalf("RemoveFreePrefix(%d): the new set is the receiver = %v, netipx has %v", bits, rest == got, wantRest == want)
+				t.Fatalf(
+					"RemoveFreePrefix(%d): the new set is the receiver = %v, netipx has %v",
+					bits,
+					rest == got,
+					wantRest == want,
+				)
 			}
 		}
 	})

@@ -23,7 +23,8 @@ func BenchmarkAPI(b *testing.B) {
 			name := fmt.Sprintf("fam=%v/n=%d", fam, n)
 			b.Run("impl=netipx/"+name, func(b *testing.B) {
 				benchSet[*netipx.IPSet, netipx.IPRange, netipx.IPSetBuilder](
-					b, fam, n, func(r netipx.IPRange) netipx.IPRange { return r })
+					b, fam, n, func(r netipx.IPRange) netipx.IPRange { return r },
+				)
 			})
 			b.Run("impl=netipz/"+name, func(b *testing.B) {
 				benchSet[*netipz.IPSet, netipz.IPRange, netipz.IPSetBuilder](b, fam, n, ourRange)
@@ -65,9 +66,12 @@ func benchHelpers(b *testing.B) {
 		pair(b, "MustFromStdIP/"+c.name,
 			func() { sinkAddr = netipx.MustFromStdIP(c.std) },
 			func() { sinkAddr = netipz.MustFromStdIP(c.std) })
-		pair(b, "FromStdIPRaw/"+c.name,
+		pair(
+			b,
+			"FromStdIPRaw/"+c.name,
 			func() { sinkAddr, _ = netipx.FromStdIPRaw(c.std) }, //nolint:staticcheck // the deprecated API is under test
-			func() { sinkAddr, _ = netipz.FromStdIPRaw(c.std) }) //nolint:staticcheck // the deprecated API is under test
+			func() { sinkAddr, _ = netipz.FromStdIPRaw(c.std) },
+		) //nolint:staticcheck // the deprecated API is under test
 		pair(b, "FromStdAddr/"+c.name,
 			func() { ap, _ := netipx.FromStdAddr(c.std, 443, ""); sinkAddr = ap.Addr() },
 			func() { ap, _ := netipz.FromStdAddr(c.std, 443, ""); sinkAddr = ap.Addr() })
@@ -89,12 +93,18 @@ func benchHelpers(b *testing.B) {
 		name string
 		ip   netip.Addr
 	}{{"v4", ip4}, {"v6", ip6}, {"zone", zoned}} {
-		pair(b, "AddrNext/"+c.name,
+		pair(
+			b,
+			"AddrNext/"+c.name,
 			func() { sinkAddr = netipx.AddrNext(c.ip) }, //nolint:staticcheck // the deprecated API is under test
-			func() { sinkAddr = netipz.AddrNext(c.ip) }) //nolint:staticcheck // the deprecated API is under test
-		pair(b, "AddrPrior/"+c.name,
+			func() { sinkAddr = netipz.AddrNext(c.ip) },
+		) //nolint:staticcheck // the deprecated API is under test
+		pair(
+			b,
+			"AddrPrior/"+c.name,
 			func() { sinkAddr = netipx.AddrPrior(c.ip) }, //nolint:staticcheck // the deprecated API is under test
-			func() { sinkAddr = netipz.AddrPrior(c.ip) }) //nolint:staticcheck // the deprecated API is under test
+			func() { sinkAddr = netipz.AddrPrior(c.ip) },
+		) //nolint:staticcheck // the deprecated API is under test
 		pair(b, "AddrIPNet/"+c.name,
 			func() { sinkNet = netipx.AddrIPNet(c.ip) },
 			func() { sinkNet = netipz.AddrIPNet(c.ip) })
@@ -131,7 +141,13 @@ func benchRange(b *testing.B) {
 			"2001:db8::1-2001:db8:ffff:ffff:ffff:ffff:ffff:fffe", "2001:db8::-2001:db8:ffff:ffff:ffff:ffff:ffff:ffff",
 		},
 	} {
-		from, to, in := netip.MustParseAddr(c.from), netip.MustParseAddr(c.to), netip.MustParseAddr(c.in)
+		from, to, in := netip.MustParseAddr(
+			c.from,
+		), netip.MustParseAddr(
+			c.to,
+		), netip.MustParseAddr(
+			c.in,
+		)
 		ref, ours := netipx.IPRangeFrom(from, to), netipz.IPRangeFrom(from, to)
 		refIn, oursIn := netipx.IPRangeFrom(in, to), netipz.IPRangeFrom(in, to)
 		refBlock, oursBlock := netipx.MustParseIPRange(c.block), netipz.MustParseIPRange(c.block)
@@ -165,7 +181,13 @@ func benchRange(b *testing.B) {
 			func() { sinkBytes = ours.AppendTo(buf) })
 		_, refErr = ref.MarshalText()
 		_, err = ours.MarshalText()
-		noError(b, refErr, err, new(netipx.IPRange).UnmarshalText(text), new(netipz.IPRange).UnmarshalText(text))
+		noError(
+			b,
+			refErr,
+			err,
+			new(netipx.IPRange).UnmarshalText(text),
+			new(netipz.IPRange).UnmarshalText(text),
+		)
 		pair(b, "IPRange.MarshalText/"+c.name,
 			func() { sinkBytes, _ = ref.MarshalText() },
 			func() { sinkBytes, _ = ours.MarshalText() })
@@ -178,9 +200,12 @@ func benchRange(b *testing.B) {
 		pair(b, "IPRange.IsValid/"+c.name,
 			func() { sink += btoi(ref.IsValid()) },
 			func() { sink += btoi(ours.IsValid()) })
-		pair(b, "IPRange.Valid/"+c.name,
-			func() { sink += btoi(ref.Valid()) },  //nolint:staticcheck // the deprecated API is under test
-			func() { sink += btoi(ours.Valid()) }) //nolint:staticcheck // the deprecated API is under test
+		pair(
+			b,
+			"IPRange.Valid/"+c.name,
+			func() { sink += btoi(ref.Valid()) }, //nolint:staticcheck // the deprecated API is under test
+			func() { sink += btoi(ours.Valid()) },
+		) //nolint:staticcheck // the deprecated API is under test
 		pair(b, "IPRange.Contains/"+c.name,
 			func() { sink += btoi(ref.Contains(in)) },
 			func() { sink += btoi(ours.Contains(in)) })
@@ -231,7 +256,7 @@ type fullBuilderAPI[S any, R any, B any] interface {
 // benchSet runs each method of the set and of the builder on a set of n
 // ranges. A builder method runs on a new builder that holds the set, and
 // the time includes that start and the build of the result.
-func benchSet[S fullSetAPI[S, R], R any, B any, PB fullBuilderAPI[S, R, B]](
+func benchSet[S fullSetAPI[S, R], R, B any, PB fullBuilderAPI[S, R, B]](
 	b *testing.B, fam gen.Family, n int, toRange func(netipx.IPRange) R,
 ) {
 	ranges := gen.Ranges(gen.BGP, fam, n, seed)
@@ -343,11 +368,20 @@ func benchSet[S fullSetAPI[S, R], R any, B any, PB fullBuilderAPI[S, R, B]](
 		finish(bld)
 	})
 	run("IPSetBuilder.Add-one", func() { bld := start(); bld.Add(outside.Addr()); finish(bld) })
-	run("IPSetBuilder.AddPrefix-one", func() { bld := start(); bld.AddPrefix(outside); finish(bld) })
+	run(
+		"IPSetBuilder.AddPrefix-one",
+		func() { bld := start(); bld.AddPrefix(outside); finish(bld) },
+	)
 	run("IPSetBuilder.AddRange-one", func() { bld := start(); bld.AddRange(outRange); finish(bld) })
 	run("IPSetBuilder.Remove-one", func() { bld := start(); bld.Remove(mid.From()); finish(bld) })
-	run("IPSetBuilder.RemovePrefix-one", func() { bld := start(); bld.RemovePrefix(inside); finish(bld) })
-	run("IPSetBuilder.RemoveRange-one", func() { bld := start(); bld.RemoveRange(midRange); finish(bld) })
+	run(
+		"IPSetBuilder.RemovePrefix-one",
+		func() { bld := start(); bld.RemovePrefix(inside); finish(bld) },
+	)
+	run(
+		"IPSetBuilder.RemoveRange-one",
+		func() { bld := start(); bld.RemoveRange(midRange); finish(bld) },
+	)
 	run("IPSetBuilder.Remove-all", func() {
 		bld := start()
 		for _, r := range ranges {
@@ -357,8 +391,14 @@ func benchSet[S fullSetAPI[S, R], R any, B any, PB fullBuilderAPI[S, R, B]](
 	})
 	run("IPSetBuilder.Complement", func() { bld := start(); bld.Complement(); finish(bld) })
 	run("IPSetBuilder.AddSet-other", func() { bld := start(); bld.AddSet(other); finish(bld) })
-	run("IPSetBuilder.RemoveSet-other", func() { bld := start(); bld.RemoveSet(other); finish(bld) })
-	run("IPSetBuilder.Intersect-other", func() { bld := start(); bld.Intersect(other); finish(bld) })
+	run(
+		"IPSetBuilder.RemoveSet-other",
+		func() { bld := start(); bld.RemoveSet(other); finish(bld) },
+	)
+	run(
+		"IPSetBuilder.Intersect-other",
+		func() { bld := start(); bld.Intersect(other); finish(bld) },
+	)
 }
 
 // pair runs one function of each package under the same name.

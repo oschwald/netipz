@@ -210,7 +210,11 @@ func buildMMDB(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
 		panic(err)
 	}
 	for _, r := range ranges {
-		if err := tree.InsertRange(r.From().AsSlice(), r.To().AsSlice(), mmdbtype.Bool(true)); err != nil {
+		if err := tree.InsertRange(
+			r.From().AsSlice(),
+			r.To().AsSlice(),
+			mmdbtype.Bool(true),
+		); err != nil {
 			panic(err)
 		}
 	}
@@ -247,9 +251,15 @@ func boundsOf(ranges []netipx.IPRange) ([]uint32, []layout.U128) {
 			continue
 		}
 		if r.From().Is4() {
-			spans4 = append(spans4, layout.Span[uint32]{From: layout.Key4(r.From()), To: layout.Key4(r.To())})
+			spans4 = append(
+				spans4,
+				layout.Span[uint32]{From: layout.Key4(r.From()), To: layout.Key4(r.To())},
+			)
 		} else {
-			spans6 = append(spans6, layout.Span[layout.U128]{From: layout.Key6(r.From()), To: layout.Key6(r.To())})
+			spans6 = append(
+				spans6,
+				layout.Span[layout.U128]{From: layout.Key6(r.From()), To: layout.Key6(r.To())},
+			)
 		}
 	}
 	return layout.FromSpans4(spans4), layout.FromSpans6(spans6)

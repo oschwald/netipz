@@ -498,11 +498,23 @@ func TestIPSetOverlaps(t *testing.T) {
 	for _, test := range tests {
 		got := test.a.Overlaps(test.b)
 		if got != test.want {
-			t.Errorf("(%v).Overlaps(%v) = %v, want %v", test.a.Ranges(), test.b.Ranges(), got, test.want)
+			t.Errorf(
+				"(%v).Overlaps(%v) = %v, want %v",
+				test.a.Ranges(),
+				test.b.Ranges(),
+				got,
+				test.want,
+			)
 		}
 		got = test.b.Overlaps(test.a)
 		if got != test.want {
-			t.Errorf("(%v).Overlaps(%v) = %v, want %v", test.b.Ranges(), test.a.Ranges(), got, test.want)
+			t.Errorf(
+				"(%v).Overlaps(%v) = %v, want %v",
+				test.b.Ranges(),
+				test.a.Ranges(),
+				got,
+				test.want,
+			)
 		}
 	}
 }
@@ -603,7 +615,7 @@ func newRandomIPSet() (steps []string, s *IPSet, wantContains [256]bool) {
 		}
 	}
 	s = buildIPSet(b)
-	return
+	return steps, s, wantContains
 }
 
 // TestIPSetRanges tests IPSet.Ranges against 64k
@@ -803,5 +815,5 @@ func pxv(cidrStrs ...string) (out []netip.Prefix) {
 	for _, s := range cidrStrs {
 		out = append(out, mustIPPrefix(s))
 	}
-	return
+	return out
 }

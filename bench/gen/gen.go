@@ -90,7 +90,14 @@ const maxMissDraws = 1 << 20
 // Queries returns n addresses in the families of fam. hitRate is the
 // fraction that is inside set. Half of the misses are just past the end of a
 // range. The other half are random addresses.
-func Queries(set []netipx.IPRange, fam Family, mix Mix, hitRate float64, n int, seed uint64) []netip.Addr {
+func Queries(
+	set []netipx.IPRange,
+	fam Family,
+	mix Mix,
+	hitRate float64,
+	n int,
+	seed uint64,
+) []netip.Addr {
 	rng := rand.New(rand.NewPCG(seed, queryStream|uint64(mix)))
 
 	var b netipx.IPSetBuilder
@@ -205,7 +212,10 @@ func ranges4(rng *rand.Rand, shape Shape, n int) []netipx.IPRange {
 			// this range.
 			size = min(rangeSize(rng, shape), max(room-1, 1))
 		}
-		out = append(out, netipx.IPRangeFrom(layout.Addr4(start), layout.Addr4(start+uint32(size-1))))
+		out = append(
+			out,
+			netipx.IPRangeFrom(layout.Addr4(start), layout.Addr4(start+uint32(size-1))),
+		)
 	}
 	return out
 }

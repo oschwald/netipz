@@ -10,8 +10,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/oschwald/netipz"
 	"go4.org/netipx"
+
+	"github.com/oschwald/netipz"
 )
 
 // The builder merges a large set at once and keeps the ranges of a small
@@ -24,8 +25,12 @@ func TestSetOpsOfMixedSizesMatchNetipx(t *testing.T) {
 		to := from + rng.Uint32N(64)
 		if rng.IntN(4) == 0 {
 			return netipz.IPRangeFrom(
-				netip.AddrFrom16([16]byte{0: 0xfd, 13: byte(from >> 16), 14: byte(from >> 8), 15: byte(from)}),
-				netip.AddrFrom16([16]byte{0: 0xfd, 13: byte(to >> 16), 14: byte(to >> 8), 15: byte(to)}),
+				netip.AddrFrom16(
+					[16]byte{0: 0xfd, 13: byte(from >> 16), 14: byte(from >> 8), 15: byte(from)},
+				),
+				netip.AddrFrom16(
+					[16]byte{0: 0xfd, 13: byte(to >> 16), 14: byte(to >> 8), 15: byte(to)},
+				),
 			)
 		}
 		return netipz.IPRangeFrom(
@@ -100,7 +105,9 @@ func TestQueriesOfLargeSetMatchNetipx(t *testing.T) {
 	var ref netipx.IPSetBuilder
 	var ends []netip.Addr
 	for range 4000 {
-		from4 := netip.AddrFrom4([4]byte{10, byte(rng.Uint32()), byte(rng.Uint32()), byte(rng.Uint32())})
+		from4 := netip.AddrFrom4(
+			[4]byte{10, byte(rng.Uint32()), byte(rng.Uint32()), byte(rng.Uint32())},
+		)
 		// The IPv6 ranges differ in both 64-bit halves of the address.
 		from6 := netip.AddrFrom16([16]byte{
 			0: 0x20, 1: 0x01, 6: byte(rng.Uint32()), 7: byte(rng.Uint32()),
@@ -135,7 +142,9 @@ func TestQueriesOfLargeSetMatchNetipx(t *testing.T) {
 		case 1:
 			ip = ip.Next()
 		case 2:
-			ip = netip.AddrFrom4([4]byte{10, byte(rng.Uint32()), byte(rng.Uint32()), byte(rng.Uint32())})
+			ip = netip.AddrFrom4(
+				[4]byte{10, byte(rng.Uint32()), byte(rng.Uint32()), byte(rng.Uint32())},
+			)
 		}
 		to := ip
 		for range rng.IntN(50) {
@@ -178,7 +187,11 @@ func TestRangesOfLargeIPv6Set(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !sameRanges(got.Ranges(), w.Ranges()) {
-		t.Errorf("got %d ranges that differ from the %d of netipx", len(got.Ranges()), len(w.Ranges()))
+		t.Errorf(
+			"got %d ranges that differ from the %d of netipx",
+			len(got.Ranges()),
+			len(w.Ranges()),
+		)
 	}
 }
 
@@ -197,10 +210,22 @@ func TestRangeAndHelpersMatchNetipx(t *testing.T) {
 	}
 
 	for _, ip := range addrs {
-		same(t, netipz.AddrNext(ip), netipx.AddrNext(ip), "AddrNext(%v)", ip) //nolint:staticcheck // the deprecated API is under test
+		same(
+			t,
+			netipz.AddrNext(ip),
+			netipx.AddrNext(ip),
+			"AddrNext(%v)",
+			ip,
+		) //nolint:staticcheck // the deprecated API is under test
 		// A documented difference: an Addr that is not valid and not zero.
 		if ip.IsValid() || ip == (netip.Addr{}) {
-			same(t, netipz.AddrPrior(ip), netipx.AddrPrior(ip), "AddrPrior(%v)", ip) //nolint:staticcheck // the deprecated API is under test
+			same(
+				t,
+				netipz.AddrPrior(ip),
+				netipx.AddrPrior(ip),
+				"AddrPrior(%v)",
+				ip,
+			) //nolint:staticcheck // the deprecated API is under test
 		}
 		same(t, netipz.AddrIPNet(ip), netipx.AddrIPNet(ip), "AddrIPNet(%v)", ip)
 
@@ -211,7 +236,14 @@ func TestRangeAndHelpersMatchNetipx(t *testing.T) {
 			sameRange(t, netipz.RangeOfPrefix(p), netipx.RangeOfPrefix(p), "RangeOfPrefix(%v)", p)
 
 			q := netip.PrefixFrom(addrs[rnd.IntN(len(addrs))], bits+rnd.IntN(3)-1)
-			same(t, netipz.ComparePrefix(p, q), netipx.ComparePrefix(p, q), "ComparePrefix(%v, %v)", p, q)
+			same(
+				t,
+				netipz.ComparePrefix(p, q),
+				netipx.ComparePrefix(p, q),
+				"ComparePrefix(%v, %v)",
+				p,
+				q,
+			)
 			same(t, netipz.ComparePrefix(p, p), 0, "ComparePrefix(%v, itself)", p)
 		}
 	}
@@ -220,13 +252,27 @@ func TestRangeAndHelpersMatchNetipx(t *testing.T) {
 		got, want := netipz.IPRangeFrom(from, to), netipx.IPRangeFrom(from, to)
 		sameRange(t, got, want, "IPRangeFrom(%v, %v)", from, to)
 		same(t, got.IsValid(), want.IsValid(), "%v-%v: IsValid", from, to)
-		same(t, got.Valid(), want.Valid(), "%v-%v: Valid", from, to) //nolint:staticcheck // the deprecated API is under test
+		same(
+			t,
+			got.Valid(),
+			want.Valid(),
+			"%v-%v: Valid",
+			from,
+			to,
+		) //nolint:staticcheck // the deprecated API is under test
 		same(t, got.IsZero(), want.IsZero(), "%v-%v: IsZero", from, to)
 		same(t, got.String(), want.String(), "%v-%v: String", from, to)
 		same(t, got.AppendTo([]byte("x")), want.AppendTo([]byte("x")), "%v-%v: AppendTo", from, to)
 		same(t, got.Prefixes(), want.Prefixes(), "%v-%v: Prefixes", from, to)
 		dst := []netip.Prefix{netip.MustParsePrefix("1.0.0.0/8")}
-		same(t, got.AppendPrefixes(slices.Clone(dst)), want.AppendPrefixes(slices.Clone(dst)), "%v-%v: AppendPrefixes", from, to)
+		same(
+			t,
+			got.AppendPrefixes(slices.Clone(dst)),
+			want.AppendPrefixes(slices.Clone(dst)),
+			"%v-%v: AppendPrefixes",
+			from,
+			to,
+		)
 		gotP, gotOK := got.Prefix()
 		wantP, wantOK := want.Prefix()
 		same(t, gotP, wantP, "%v-%v: Prefix", from, to)
@@ -279,12 +325,28 @@ func TestTextAndStdConversionsMatchNetipx(t *testing.T) {
 	}
 
 	ips := []net.IP{
-		nil, {}, {1, 2, 3}, {1, 2, 3, 4}, {0, 0, 0, 0}, {1, 2, 3, 4, 5},
-		net.ParseIP("1.2.3.4"), net.ParseIP("fd00::1"), net.ParseIP("::"), net.ParseIP("::ffff:255.255.255.255"),
+		nil,
+		{},
+		{1, 2, 3},
+		{1, 2, 3, 4},
+		{0, 0, 0, 0},
+		{1, 2, 3, 4, 5},
+		net.ParseIP(
+			"1.2.3.4",
+		),
+		net.ParseIP("fd00::1"),
+		net.ParseIP("::"),
+		net.ParseIP("::ffff:255.255.255.255"),
 		make(net.IP, 17),
 	}
 	masks := []net.IPMask{
-		nil, {}, {255, 255}, {255, 0, 255, 0}, {0, 0, 0, 0}, {255, 255, 255, 255}, {255, 240, 0, 0},
+		nil,
+		{},
+		{255, 255},
+		{255, 0, 255, 0},
+		{0, 0, 0, 0},
+		{255, 255, 255, 255},
+		{255, 240, 0, 0},
 		net.CIDRMask(0, 128), net.CIDRMask(64, 128), net.CIDRMask(100, 128), net.CIDRMask(128, 128),
 		append(net.CIDRMask(8, 64), net.CIDRMask(8, 64)...), make(net.IPMask, 17),
 	}
@@ -293,11 +355,21 @@ func TestTextAndStdConversionsMatchNetipx(t *testing.T) {
 		want, wantOK := netipx.FromStdIP(ip)
 		same(t, got, want, "FromStdIP(%v)", ip)
 		same(t, gotOK, wantOK, "FromStdIP(%v) ok", ip)
-		got, gotOK = netipz.FromStdIPRaw(ip)   //nolint:staticcheck // the deprecated API is under test
-		want, wantOK = netipx.FromStdIPRaw(ip) //nolint:staticcheck // the deprecated API is under test
+		got, gotOK = netipz.FromStdIPRaw(
+			ip,
+		) //nolint:staticcheck // the deprecated API is under test
+		want, wantOK = netipx.FromStdIPRaw(
+			ip,
+		) //nolint:staticcheck // the deprecated API is under test
 		same(t, got, want, "FromStdIPRaw(%v)", ip)
 		same(t, gotOK, wantOK, "FromStdIPRaw(%v) ok", ip)
-		same(t, panics(func() { netipz.MustFromStdIP(ip) }), panics(func() { netipx.MustFromStdIP(ip) }), "MustFromStdIP(%v) panics", ip)
+		same(
+			t,
+			panics(func() { netipz.MustFromStdIP(ip) }),
+			panics(func() { netipx.MustFromStdIP(ip) }),
+			"MustFromStdIP(%v) panics",
+			ip,
+		)
 		if wantOK {
 			same(t, netipz.MustFromStdIP(ip), netipx.MustFromStdIP(ip), "MustFromStdIP(%v)", ip)
 		}
@@ -336,7 +408,13 @@ func sameText(t *testing.T, s string) {
 	same(t, gotErr == nil, wantErr == nil, "ParseIPRange(%q) has no error", s)
 	// The value that comes with an error is also the same.
 	sameRange(t, got, want, "ParseIPRange(%q)", s)
-	same(t, panics(func() { netipz.MustParseIPRange(s) }), wantErr != nil, "MustParseIPRange(%q) panics", s)
+	same(
+		t,
+		panics(func() { netipz.MustParseIPRange(s) }),
+		wantErr != nil,
+		"MustParseIPRange(%q) panics",
+		s,
+	)
 
 	var gotU netipz.IPRange
 	var wantU netipx.IPRange
@@ -379,7 +457,14 @@ func same(t *testing.T, got, want any, format string, args ...any) {
 func sameRange(t *testing.T, got netipz.IPRange, want netipx.IPRange, format string, args ...any) {
 	t.Helper()
 	if got.From() != want.From() || got.To() != want.To() {
-		t.Errorf("%s = %v to %v, netipx has %v to %v", fmt.Sprintf(format, args...), got.From(), got.To(), want.From(), want.To())
+		t.Errorf(
+			"%s = %v to %v, netipx has %v to %v",
+			fmt.Sprintf(format, args...),
+			got.From(),
+			got.To(),
+			want.From(),
+			want.To(),
+		)
 	}
 }
 

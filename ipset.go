@@ -109,7 +109,9 @@ func (s *IPSet) Contains(ip netip.Addr) bool {
 	if len(b) != 16 || ip.Zone() != "" {
 		return false
 	}
-	return s.v6.Contains(layout.U128{Hi: binary.BigEndian.Uint64(b), Lo: binary.BigEndian.Uint64(b[8:])})
+	return s.v6.Contains(
+		layout.U128{Hi: binary.BigEndian.Uint64(b), Lo: binary.BigEndian.Uint64(b[8:])},
+	)
 }
 
 // ContainsRange reports whether every address of r is in s. It reports false
