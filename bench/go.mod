@@ -6,7 +6,7 @@ replace github.com/oschwald/netipz => ../
 
 require (
 	github.com/aromatt/netipds v0.1.11
-	github.com/gaissmai/bart v0.30.0
+	github.com/gaissmai/bart v0.31.2
 	github.com/maxmind/mmdbwriter v1.2.0
 	github.com/oschwald/maxminddb-golang/v2 v2.10.0
 	github.com/oschwald/netipz v0.0.0-00010101000000-000000000000
