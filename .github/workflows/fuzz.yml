@@ -1,0 +1,42 @@
+name: Fuzz
+
+on:
+  schedule:
+    - cron: "0 14 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      # A failure of one target must not stop the other.
+      fail-fast: false
+      matrix:
+        target: [FuzzAgainstNetipx, FuzzParseIPRange]
+    steps:
+      - name: Check out code into the Go module directory
+        uses: actions/checkout@v7
+
+      - name: Set up Go 1.27
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+
+      - name: Fuzz
+        working-directory: conformance
+        run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 5m -fuzzminimizetime 1s .
+
+      # Go writes the input that failed to testdata/fuzz. Without this copy
+      # the input is lost with the runner.
+      - name: Keep the input that failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: conformance/testdata/fuzz/
+          if-no-files-found: ignore
