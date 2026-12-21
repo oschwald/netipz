@@ -1,7 +1,7 @@
 github.com/aromatt/netipds v0.1.11 h1:xGcsk+aTrI3d8At3MxG2M1PLwV/oQpp/YHQOP3mjKt4=
 github.com/aromatt/netipds v0.1.11/go.mod h1:Rq4KFqDYJVRuAVipg9ST0010moDH7/TORcs6m0UgBcM=
-github.com/gaissmai/bart v0.30.0 h1:K1oTSQ6Nf76bhrgxeTqzZa4hE0M9x4xDfL6n6UG67Sc=
-github.com/gaissmai/bart v0.30.0/go.mod h1:GREWQfTLRWz/c5FTOsIw+KkscuFkIV5t8Rp7Nd1Td5c=
+github.com/gaissmai/bart v0.31.2 h1:ZnPi6Rv1CzM8Xbyhl/CMlnLNWWxsVTFRvRHGQyktykE=
+github.com/gaissmai/bart v0.31.2/go.mod h1:GREWQfTLRWz/c5FTOsIw+KkscuFkIV5t8Rp7Nd1Td5c=
 github.com/maxmind/mmdbwriter v1.2.0 h1:hyvDopImmgvle3aR8AaddxXnT0iQH2KWJX3vNfkwzYM=
 github.com/maxmind/mmdbwriter v1.2.0/go.mod h1:EQmKHhk2y9DRVvyNxwCLKC5FrkXZLx4snc5OlLY5XLE=
 github.com/oschwald/maxminddb-golang/v2 v2.10.0 h1:Z7Cq8Dl9iiyQ9sBxzztBJhOqzq6lQMvomp4T5qYLP2s=
