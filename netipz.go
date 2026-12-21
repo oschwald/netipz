@@ -15,12 +15,19 @@
 //   - AddrPrior returns the zero Addr for every Addr that is not valid.
 //     netipx returns an IPv6 address for one that is not the zero Addr,
 //     such as the result of netip.Addr{}.Next().
+//   - FromStdIPNet handles a mask that does not have the length of the
+//     address. For an IPv4 address with a 16-byte mask, it subtracts 96
+//     from the mask length, and ok is false if the length is below 96. For
+//     an IPv6 address with a 4-byte mask, ok is false. netipx passes
+//     the original length to netip.PrefixFrom, so an IPv4 address with a
+//     mask of more than 32 ones gives ok and an invalid prefix.
 //
 // A value of this package is not a value of netipx. To pass an IPRange to
 // code that takes a netipx.IPRange, make a new one from From and To.
 package netipz
 
 import (
+	"encoding/binary"
 	"errors"
 	"math"
 	"math/bits"
@@ -124,23 +131,40 @@ func FromStdAddr(stdIP net.IP, port int, zone string) (ap netip.AddrPort, ok boo
 // does not have 4 or 16 bytes, or if the mask does not have 4 or 16 bytes,
 // or if the ones of the mask are not all at the start.
 //
-// ok is true and the prefix is not valid for an IPv4 address, of 4 or of
-// 16 bytes, with a 16-byte mask of more than 32 ones. netipx returns the
-// same values, so check prefix.IsValid for input that is not trusted.
+// For an IPv4 address, of 4 or of 16 bytes, a 16-byte mask counts from the
+// start of the IPv4-mapped IPv6 address: 104 ones give a /8. ok is false if
+// such a mask has fewer than 96 ones. ok is also false for an IPv6 address
+// with a 4-byte mask. netipx passes the original length to
+// netip.PrefixFrom, so an IPv4 address with a mask of more than 32 ones
+// gives ok and an invalid prefix there.
 func FromStdIPNet(std *net.IPNet) (prefix netip.Prefix, ok bool) {
 	ip, ok := FromStdIP(std.IP)
-	// Size counts the bits of the mask in an int. On a 32-bit platform
-	// the count of a mask of 512 MB wraps to a small number, so check the
-	// length in bytes first.
-	if l := len(std.Mask); !ok || (l != net.IPv4len && l != net.IPv6len) {
+	if !ok {
 		return netip.Prefix{}, false
 	}
-	// Size gives 0 bits for a mask that has a zero between ones.
-	ones, size := std.Mask.Size()
-	if size == 0 {
+	// host is the mask with each bit flipped, so its ones are the host
+	// bits. Integer math takes less time than the loop in IPMask.Size.
+	if len(std.Mask) == net.IPv4len && ip.Is4() {
+		host := ^binary.BigEndian.Uint32(std.Mask)
+		if host&(host+1) != 0 {
+			return netip.Prefix{}, false
+		}
+		return netip.PrefixFrom(ip, bits.LeadingZeros32(host)), true
+	}
+	if len(std.Mask) != net.IPv6len {
 		return netip.Prefix{}, false
 	}
-	return netip.PrefixFrom(ip, ones), true
+	host := layout.U128{
+		Hi: ^binary.BigEndian.Uint64(std.Mask),
+		Lo: ^binary.BigEndian.Uint64(std.Mask[8:]),
+	}
+	// For an IPv4 address, more than 32 host bits means that the first 96
+	// bits of the mask are not all ones.
+	hostBits := len128(host)
+	if hostBits > ip.BitLen() || host != lowBits(hostBits) {
+		return netip.Prefix{}, false
+	}
+	return netip.PrefixFrom(ip, ip.BitLen()-hostBits), true
 }
 
 // RangeOfPrefix returns the range from the first to the last address of p.
