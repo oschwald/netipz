@@ -117,6 +117,12 @@ go test -run '^$' -bench Contains
 - `AddrPrior` returns the zero `Addr` for every `Addr` that is not valid.
   netipx returns an IPv6 address for one that is not the zero `Addr`, such
   as the result of `netip.Addr{}.Next()`.
+- `FromStdIPNet` handles a mask that does not have the length of the
+  address. For an IPv4 address with a 16-byte mask, it subtracts 96 from
+  the mask length, and `ok` is false if the length is below 96. For an IPv6
+  address with a 4-byte mask, `ok` is false. netipx passes the
+  original length to `netip.PrefixFrom`, so an IPv4 address with a mask of
+  more than 32 ones gives `ok` true and an invalid prefix.
 
 All other results are the same. The module in `conformance/` runs the
 `IPSet` tests of netipx. It also calls every function with the same input

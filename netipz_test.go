@@ -359,6 +359,42 @@ func TestFromStdAddr(t *testing.T) {
 	}
 }
 
+// The mask of a net.IPNet can have a length that differs from the length
+// of its address.
+func TestFromStdIPNetMaskOfOtherLength(t *testing.T) {
+	v4, v4In6 := net.IP{10, 0, 0, 0}, net.ParseIP("10.0.0.0")
+	tests := []struct {
+		ip   net.IP
+		mask net.IPMask
+		want string // empty if the result must not be ok
+	}{
+		{v4In6, net.CIDRMask(24, 32), "10.0.0.0/24"},
+		{v4In6, net.CIDRMask(104, 128), "10.0.0.0/8"},
+		{v4In6, net.CIDRMask(96, 128), "10.0.0.0/0"},
+		{v4In6, net.CIDRMask(128, 128), "10.0.0.0/32"},
+		{v4In6, net.CIDRMask(95, 128), ""},
+		{v4In6, net.CIDRMask(24, 128), ""},
+		{v4In6, net.CIDRMask(0, 128), ""},
+		{v4, net.CIDRMask(104, 128), "10.0.0.0/8"},
+		{v4, net.CIDRMask(24, 128), ""},
+		{net.ParseIP("2001:db8::"), net.CIDRMask(24, 32), ""},
+		{net.ParseIP("2001:db8::"), net.CIDRMask(24, 128), "2001:db8::/24"},
+	}
+	for _, tt := range tests {
+		var want netip.Prefix
+		if tt.want != "" {
+			want = pfx(tt.want)
+		}
+		got, ok := FromStdIPNet(&net.IPNet{IP: tt.ip, Mask: tt.mask})
+		if got != want || ok != (tt.want != "") {
+			t.Errorf(
+				"FromStdIPNet of %d bytes %v with mask %v = %v, %v, want %q",
+				len(tt.ip), tt.ip, tt.mask, got, ok, tt.want,
+			)
+		}
+	}
+}
+
 func TestStdIPNet(t *testing.T) {
 	_, n, err := net.ParseCIDR("10.1.2.3/20")
 	if err != nil {
@@ -374,10 +410,14 @@ func TestStdIPNet(t *testing.T) {
 	if got, ok := FromStdIPNet(n6); !ok || got != pfx("fd00::/8") {
 		t.Errorf("FromStdIPNet = %v, %v", got, ok)
 	}
+	holes := net.IPMask(net.ParseIP("ffff:ffff:ffff:ffff:ffff:ffff:ff00:ff00"))
 	for _, bad := range []*net.IPNet{
 		{IP: net.IP{1, 2, 3}, Mask: net.CIDRMask(8, 32)},
+		{IP: net.IP{1, 2, 3}, Mask: net.CIDRMask(128, 128)},
 		{IP: net.ParseIP("10.0.0.0"), Mask: net.IPMask{255, 255}},
 		{IP: net.ParseIP("10.0.0.0"), Mask: net.IPMask{255, 0, 255, 0}},
+		{IP: net.ParseIP("10.0.0.0"), Mask: holes},
+		{IP: net.ParseIP("fd00::"), Mask: holes},
 	} {
 		if got, ok := FromStdIPNet(bad); ok {
 			t.Errorf("FromStdIPNet(%v) = %v, want not ok", bad, got)

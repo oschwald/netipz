@@ -1,6 +1,7 @@
 package conformance
 
 import (
+	"bytes"
 	"encoding"
 	"fmt"
 	"math/rand/v2"
@@ -349,8 +350,9 @@ func TestTextAndStdConversionsMatchNetipx(t *testing.T) {
 		{0, 0, 0, 0},
 		{255, 255, 255, 255},
 		{255, 240, 0, 0},
-		net.CIDRMask(0, 128), net.CIDRMask(64, 128), net.CIDRMask(100, 128), net.CIDRMask(128, 128),
-		append(net.CIDRMask(8, 64), net.CIDRMask(8, 64)...), make(net.IPMask, 17),
+		net.CIDRMask(0, 128), net.CIDRMask(64, 128), net.CIDRMask(95, 128), net.CIDRMask(96, 128),
+		net.CIDRMask(100, 128), net.CIDRMask(128, 128),
+		append(net.CIDRMask(96, 128)[:12], 255, 0, 255, 0), make(net.IPMask, 17),
 	}
 	for _, ip := range ips {
 		got, gotOK := netipz.FromStdIP(ip)
@@ -385,13 +387,24 @@ func TestTextAndStdConversionsMatchNetipx(t *testing.T) {
 			}
 		}
 		for _, mask := range masks {
-			n := &net.IPNet{IP: ip, Mask: mask}
-			got, gotOK := netipz.FromStdIPNet(n)
-			want, wantOK := netipx.FromStdIPNet(n)
-			samef(t, got, want, "FromStdIPNet(%v, %v)", ip, mask)
-			samef(t, gotOK, wantOK, "FromStdIPNet(%v, %v) ok", ip, mask)
+			sameStdIPNet(t, ip, mask)
 		}
 	}
+}
+
+// FuzzFromStdIPNet compares FromStdIPNet for every address and mask, of
+// any length.
+func FuzzFromStdIPNet(f *testing.F) {
+	for _, ip := range []net.IP{{10, 0, 0, 0}, net.ParseIP("10.0.0.0"), net.ParseIP("2001:db8::")} {
+		for _, mask := range []net.IPMask{
+			net.CIDRMask(24, 32), net.CIDRMask(24, 128), net.CIDRMask(95, 128),
+			net.CIDRMask(96, 128), net.CIDRMask(104, 128),
+			append(net.CIDRMask(96, 128)[:12], 255, 0, 255, 0),
+		} {
+			f.Add([]byte(ip), []byte(mask))
+		}
+	}
+	f.Fuzz(func(t *testing.T, ip, mask []byte) { sameStdIPNet(t, ip, mask) })
 }
 
 func FuzzParseIPRange(f *testing.F) {
@@ -399,6 +412,36 @@ func FuzzParseIPRange(f *testing.F) {
 	f.Add("fe80::1%eth0-fe80::2")
 	f.Add("::ffff:1.2.3.4-::ffff:1.2.3.5")
 	f.Fuzz(sameText)
+}
+
+// sameStdIPNet checks FromStdIPNet against netipx. The results can differ
+// only for a mask that does not have the length of the address:
+//
+//   - An IPv4 address with a 16-byte mask gives the result of netipx for the
+//     last 4 bytes of the mask. It is not ok if the other 12 bytes are not
+//     all ones.
+//   - An IPv6 address with a 4-byte mask is not ok.
+func sameStdIPNet(t *testing.T, ip net.IP, mask net.IPMask) {
+	t.Helper()
+	is4 := ip.To4() != nil
+	refMask := mask
+	wantNotOK := !is4 && len(mask) == net.IPv4len
+	if is4 && len(mask) == net.IPv6len {
+		refMask = mask[12:]
+		wantNotOK = !bytes.Equal(mask[:12], net.CIDRMask(96, 128)[:12])
+	}
+	want, wantOK := netipx.FromStdIPNet(&net.IPNet{IP: ip, Mask: refMask})
+	if wantNotOK {
+		want, wantOK = netip.Prefix{}, false
+	}
+
+	got, gotOK := netipz.FromStdIPNet(&net.IPNet{IP: ip, Mask: mask})
+	if got != want || gotOK != wantOK {
+		t.Errorf("FromStdIPNet(%v, %v) = %v, %v, want %v, %v", ip, mask, got, gotOK, want, wantOK)
+	}
+	if gotOK && !got.IsValid() {
+		t.Errorf("FromStdIPNet(%v, %v) is ok, but the prefix is not valid", ip, mask)
+	}
 }
 
 // sameText parses s as a range in both packages, with ParseIPRange and
