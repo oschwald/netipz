@@ -123,6 +123,9 @@ go test -run '^$' -bench Contains
   address with a 4-byte mask, `ok` is false. netipx passes the
   original length to `netip.PrefixFrom`, so an IPv4 address with a mask of
   more than 32 ones gives `ok` true and an invalid prefix.
+- `RemoveFreePrefix` skips IPv4 blocks for a length above 32, and `ok` is
+  false if no block fits. netipx can return `ok` true with a prefix that is
+  not valid and a set that did not change.
 
 All other results are the same. The module in `conformance/` runs the
 `IPSet` tests of netipx. It also calls every function with the same input

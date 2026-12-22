@@ -183,14 +183,14 @@ func (s *IPSet) OverlapsPrefix(p netip.Prefix) bool {
 // ok is false if no prefix of that length fits in s. newSet is s in that
 // case.
 //
-// If bitLen is above the address length of the block that the method
-// picks, ok is true, p is not valid and newSet is a copy of s. netipx
-// returns the same values, so a loop must also stop when p.IsValid is
-// false.
+// An IPv4 block has no prefix with a bitLen above 32, and no block has one
+// with a bitLen above 128. netipx can return ok and a prefix that is not
+// valid for such a bitLen.
 func (s *IPSet) RemoveFreePrefix(bitLen uint8) (p netip.Prefix, newSet *IPSet, ok bool) {
 	// Cut the new prefix from the smallest block that has room for it. If
-	// several blocks have that size, use the lowest. netipx makes the same
-	// choice, and callers can depend on it.
+	// several blocks have that size, use the lowest. Among the blocks that
+	// can hold bitLen, netipx makes the same choice, and callers can depend
+	// on it.
 	var block layout.U128
 	blockIs4, bestBits := false, -1
 	// consider looks at each prefix that covers the keys from next to end.
@@ -207,27 +207,25 @@ func (s *IPSet) RemoveFreePrefix(bitLen uint8) (p netip.Prefix, newSet *IPSet, o
 			next = add128(last, layout.U128{Lo: 1})
 		}
 	}
-	b4, b6 := s.v4.Bounds(), s.v6.Bounds()
-	for i := 0; i < len(b4); i += 2 {
-		from, to := span4At(b4, i)
-		consider(from, to, true, 32)
+	if bitLen <= 32 {
+		b4 := s.v4.Bounds()
+		for i := 0; i < len(b4); i += 2 {
+			from, to := span4At(b4, i)
+			consider(from, to, true, 32)
+		}
 	}
-	for i := 0; i < len(b6); i += 2 {
-		from, to := span6At(b6, i)
-		consider(from, to, false, 128)
+	if bitLen <= 128 {
+		b6 := s.v6.Bounds()
+		for i := 0; i < len(b6); i += 2 {
+			from, to := span6At(b6, i)
+			consider(from, to, false, 128)
+		}
 	}
 	if bestBits < 0 {
 		return p, s, false
 	}
 
-	// A bitLen above the length of the address gives a prefix that is not
-	// valid. No address leaves the set then. netipx does the same.
 	p = netip.PrefixFrom(keyPrefix(block, 0, blockIs4).Addr(), int(bitLen))
-	if !p.IsValid() {
-		// netipx returns a new set here, and a caller can write to it.
-		same := *s
-		return p, &same, true
-	}
 	return p, s.without(p), true
 }
 
