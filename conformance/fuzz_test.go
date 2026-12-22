@@ -195,10 +195,10 @@ func FuzzAgainstNetipx(f *testing.F) {
 
 		for _, bits := range []uint8{0, 8, 24, 31, 32, 33, 64, 128, 200} {
 			p, rest, ok := got.RemoveFreePrefix(bits)
-			wantP, wantRest, wantOK := want.RemoveFreePrefix(bits)
+			wantP, wantRest, wantOK := removeFreePrefix(t, want, bits)
 			if p != wantP || ok != wantOK {
 				t.Fatalf(
-					"RemoveFreePrefix(%d) = %v, %v. netipx has %v, %v",
+					"RemoveFreePrefix(%d) = %v, %v, want %v, %v",
 					bits,
 					p,
 					ok,
@@ -211,7 +211,7 @@ func FuzzAgainstNetipx(f *testing.F) {
 			// the set is the receiver.
 			if (rest == got) != (wantRest == want) {
 				t.Fatalf(
-					"RemoveFreePrefix(%d): the new set is the receiver = %v, netipx has %v",
+					"RemoveFreePrefix(%d): the new set is the receiver = %v, want %v",
 					bits,
 					rest == got,
 					wantRest == want,
@@ -219,6 +219,41 @@ func FuzzAgainstNetipx(f *testing.F) {
 			}
 		}
 	})
+}
+
+// removeFreePrefix returns the result of netipx, except where netipx
+// returns ok and a prefix that is not valid. This package skips the IPv4
+// blocks there, and no block fits a length above 128.
+func removeFreePrefix(
+	t *testing.T,
+	s *netipx.IPSet,
+	bits uint8,
+) (netip.Prefix, *netipx.IPSet, bool) {
+	t.Helper()
+	p, rest, ok := s.RemoveFreePrefix(bits)
+	if !ok || p.IsValid() {
+		return p, rest, ok
+	}
+	if bits > 128 {
+		return netip.Prefix{}, s, false
+	}
+	var b netipx.IPSetBuilder
+	b.AddSet(s)
+	b.RemovePrefix(netip.MustParsePrefix("0.0.0.0/0"))
+	only6, err := b.IPSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _, ok = only6.RemoveFreePrefix(bits); !ok {
+		return netip.Prefix{}, s, false
+	}
+	b.AddSet(s)
+	b.RemovePrefix(p)
+	rest, err = b.IPSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p, rest, true
 }
 
 // fuzzInput reads values from fuzz data. A read past the end gives zeros.
@@ -306,7 +341,7 @@ func fuzzSameSet(
 func fuzzSameRanges(t *testing.T, what string, got *netipz.IPSet, want *netipx.IPSet) {
 	t.Helper()
 	if g, w := got.Ranges(), want.Ranges(); !sameRanges(g, w) {
-		t.Fatalf("%s has the ranges %v, netipx has %v", what, g, w)
+		t.Fatalf("%s has the ranges %v, want %v", what, g, w)
 	}
 }
 

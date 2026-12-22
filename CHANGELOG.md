@@ -7,6 +7,9 @@
   16-byte mask for an IPv4 address, or returns `ok` false if the mask has
   fewer than 96 ones. It returns `ok` false for an IPv6 address with a
   4-byte mask. This differs from netipx.
+- `IPSet.RemoveFreePrefix` returns `ok` true only if it removed a prefix. It
+  skips IPv4 blocks for a length above 32. Before, it could return an invalid
+  prefix and a set that did not change. This differs from netipx.
 
 ## 0.1.0 - 2026-12-12
 

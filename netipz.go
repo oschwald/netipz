@@ -21,6 +21,9 @@
 //     an IPv6 address with a 4-byte mask, ok is false. netipx passes
 //     the original length to netip.PrefixFrom, so an IPv4 address with a
 //     mask of more than 32 ones gives ok and an invalid prefix.
+//   - IPSet.RemoveFreePrefix skips IPv4 blocks for a length above 32, and
+//     ok is false if no block fits. netipx can return ok with a prefix that
+//     is not valid and a set that did not change.
 //
 // A value of this package is not a value of netipx. To pass an IPRange to
 // code that takes a netipx.IPRange, make a new one from From and To.

@@ -472,18 +472,68 @@ func TestRemoveFreePrefix(t *testing.T) {
 	}
 }
 
-// A prefix length above the length of the address gives a prefix that is
-// not valid and a copy of s. netipx does the same.
-func TestRemoveFreePrefixLengthOutOfRange(t *testing.T) {
-	s := setOf(t, "10.0.0.0/8")
-	p, rest, ok := s.RemoveFreePrefix(200)
-	if !ok || p.IsValid() || !rest.Equal(s) {
-		t.Errorf("got %v, %v, %v", p, rest.Ranges(), ok)
+// A block fits a prefix length only if its address family has that many
+// bits.
+func TestRemoveFreePrefixLengthOfOtherFamily(t *testing.T) {
+	tests := []struct {
+		set    []string
+		bitLen uint8
+		want   string // empty if no block fits
+		rest   []string
+	}{
+		// The IPv4 block is the smallest one, but it has no /33 or /64.
+		{[]string{"10.0.0.0/24", "fd00::/16"}, 32, "10.0.0.0/32", nil},
+		{[]string{"10.0.0.0/24", "fd00::/16"}, 33, "fd00::/33", nil},
+		{
+			[]string{"10.0.0.0/24", "fd00::/63"},
+			64,
+			"fd00::/64",
+			[]string{"10.0.0.0/24", "fd00:0:0:1::/64"},
+		},
+		{[]string{"10.0.0.0/24", "fd00::/128"}, 128, "fd00::/128", []string{"10.0.0.0/24"}},
+		{[]string{"10.0.0.0/24", "fd00::/65"}, 64, "", nil},
+		{[]string{"10.0.0.0/24", "fd00::/16"}, 129, "", nil},
+		{[]string{"10.0.0.0/8"}, 33, "", nil},
+		{[]string{"0.0.0.0/0", "::/0"}, 255, "", nil},
 	}
-	// A caller can write to the new set, so it must not be s.
-	if rest == s {
-		t.Error("the new set is the receiver, want a copy")
+	for _, tt := range tests {
+		s := setOf(t, tt.set...)
+		p, rest, ok := s.RemoveFreePrefix(tt.bitLen)
+		if tt.want == "" {
+			if ok || p != (netip.Prefix{}) || rest != s {
+				t.Errorf(
+					"%v, length %d: got %v, %v, %v, want no prefix and the receiver",
+					tt.set, tt.bitLen, p, rest.Ranges(), ok,
+				)
+			}
+			continue
+		}
+		if !ok || p != pfx(tt.want) || rest.OverlapsPrefix(p) {
+			t.Errorf(
+				"%v, length %d: got %v, %v, %v, want %s",
+				tt.set, tt.bitLen, p, rest.Ranges(), ok, tt.want,
+			)
+		}
+		if tt.rest != nil {
+			wantPrefixes(t, rest, tt.rest...)
+		}
 	}
+}
+
+// A loop that removes prefixes until ok is false must end.
+func TestRemoveFreePrefixUntilNotOK(t *testing.T) {
+	s := setOf(t, "10.0.0.0/24", "fd00::/62")
+	for i := range 4 {
+		p, rest, ok := s.RemoveFreePrefix(64)
+		if !ok || !p.IsValid() {
+			t.Fatalf("removal %d: got %v, %v", i, p, ok)
+		}
+		s = rest
+	}
+	if p, _, ok := s.RemoveFreePrefix(64); ok {
+		t.Errorf("got %v from a set with no /64", p)
+	}
+	wantPrefixes(t, s, "10.0.0.0/24")
 }
 
 // Ranges converts IPv6 boundaries in chunks. This set has more ranges than
