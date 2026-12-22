@@ -262,8 +262,10 @@ The `IPSet` and `IPSetBuilder` methods have 144 cases, on sets of 10 and
 
 ## Where netipz is not better
 
-- `Ranges` is 1.15 times slower than netipx for 10 IPv4 ranges, and 1.4
-  times slower for IPv6 sets of 10 and 1,000 ranges. At 1M ranges it is
+- `Ranges` is 1.15 times slower than netipx for IPv4 sets of 10 and 1,000
+  ranges, and 1.4 times slower for 10 IPv6 ranges. For 1,000 IPv6 ranges
+  it was 1.17 to 1.4 times slower in different runs. The table under
+  "Builder and set operations" has the run with 1.17. At 1M ranges it is
   faster.
 - `ComparePrefix` took 3.7 ns against 3.4 ns for netipx in the last pass
   and 3.2 ns one commit earlier, with the same code. The time depends on

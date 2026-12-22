@@ -15,6 +15,21 @@ require_command() {
     fi
 }
 
+# print_recovery is the exit handler from the tag push until gh succeeds. It
+# keeps the notes file, because the recovery command reads it.
+print_recovery() {
+    {
+        echo "Error: tag $tag is on origin, but the script did not finish the release."
+        echo "Do not rerun this script. It stops because the tag exists."
+        echo "First check if GitHub created the release:"
+        printf ' %q' gh release view --repo "$repository" "$tag"
+        echo
+        echo "If it did not, fix the cause, then run:"
+        printf ' %q' "${create_release[@]}"
+        echo
+    } >&2
+}
+
 for command in gh git go golangci-lint; do
     require_command "$command"
 done
@@ -181,6 +196,7 @@ if [[ ! $should_release =~ ^[Yy]$ ]]; then
 fi
 
 notes_file=$(mktemp "${TMPDIR:-/tmp}/netipz-release-notes.XXXXXX")
+[[ $notes_file == /* ]] || notes_file=$PWD/$notes_file
 trap 'rm -f -- "$notes_file"' EXIT
 printf '%s\n' "$notes" >"$notes_file"
 
@@ -192,15 +208,21 @@ if [ -n "$remote_tag" ]; then
     die "tag $tag appeared on origin during release checks"
 fi
 
+create_release=(
+    gh release create
+    --repo "$repository"
+    --verify-tag
+    --title "$version"
+    --notes-file "$notes_file"
+    --prerelease="$prerelease"
+    "$tag"
+)
+
 # A push without force fails if someone made the tag at another commit
 # after the check above.
 git push origin "$release_commit:refs/tags/$tag" ||
     die "could not push tag $tag at $release_commit"
+trap print_recovery EXIT
 
-gh release create \
-    --repo "$repository" \
-    --verify-tag \
-    --title "$version" \
-    --notes-file "$notes_file" \
-    --prerelease="$prerelease" \
-    "$tag"
+"${create_release[@]}"
+trap 'rm -f -- "$notes_file"' EXIT
