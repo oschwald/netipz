@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/gaissmai/bart"
 	"go4.org/netipx"
 
 	"github.com/oschwald/netipz"
@@ -83,7 +82,7 @@ func BenchmarkSmall(b *testing.B) {
 			b.Run(fmt.Sprintf("fam=%v/n=%d", fam, n), func(b *testing.B) {
 				ranges := gen.Ranges(gen.BGP, fam, n, seed)
 				q := gen.Queries(ranges, fam, gen.Uniform, 0.5, queryBatch, seed)
-				for _, name := range []string{"netipx", "public", "bart"} {
+				for _, name := range []string{"netipx", "public", "bart", "bart-frozen"} {
 					b.Run("impl="+name, func(b *testing.B) {
 						lookup := checkedLookup(b, name, ranges, q)
 						for b.Loop() {
@@ -98,6 +97,16 @@ func BenchmarkSmall(b *testing.B) {
 			})
 		}
 	}
+}
+
+// BenchmarkEmptySet measures the heap bytes each empty set retains.
+func BenchmarkEmptySet(b *testing.B) {
+	b.Run("impl=netipx", func(b *testing.B) {
+		benchEmptySet(b, new(netipx.IPSetBuilder).IPSet)
+	})
+	b.Run("impl=public", func(b *testing.B) {
+		benchEmptySet(b, new(netipz.IPSetBuilder).IPSet)
+	})
 }
 
 // BenchmarkNested measures a set that is made to nest the jump tables as
@@ -362,16 +371,14 @@ func benchLatency(b *testing.B, fam gen.Family, n int) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	prefixes, ok := prefixesOf(ranges)
-	if !ok {
+	bt := newBartLite(ranges)
+	if bt == nil {
 		b.Fatalf("the %d ranges need more than %d prefixes", len(ranges), maxPrefixes)
 	}
-	bt := new(bart.Lite)
-	for _, p := range prefixes {
-		bt.Insert(p)
-	}
+	frozen := bt.AggregatePersist().Freeze()
 	for _, ip := range q {
-		if want := ns.Contains(ip); os.Contains(ip) != want || bt.Contains(ip) != want {
+		want := ns.Contains(ip)
+		if os.Contains(ip) != want || bt.Contains(ip) != want || frozen.Contains(ip) != want {
 			b.Fatalf("Contains(%v): netipx has %v, and netipz or bart does not", ip, want)
 		}
 	}
@@ -397,6 +404,7 @@ func benchLatency(b *testing.B, fam gen.Family, n int) {
 	b.Run("impl=netipx", func(b *testing.B) { chain(b, ns.Contains) })
 	b.Run("impl=public", func(b *testing.B) { chain(b, os.Contains) })
 	b.Run("impl=bart", func(b *testing.B) { chain(b, bt.Contains) })
+	b.Run("impl=bart-frozen", func(b *testing.B) { chain(b, frozen.Contains) })
 }
 
 // checkedLookup builds the implementation with the given name. It stops
@@ -425,6 +433,28 @@ func checkedLookup(
 	}
 	b.Fatalf("no implementation has the name %s", name)
 	return nil
+}
+
+//nolint:revive // Both heap readings need a full collection to exclude garbage.
+func benchEmptySet[S any](b *testing.B, build func() (*S, error)) {
+	// Allocate the slice first so both heap readings include it.
+	sets := make([]*S, 100_000)
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for b.Loop() {
+		for i := range sets {
+			set, err := build()
+			if err != nil {
+				b.Fatal(err)
+			}
+			sets[i] = set
+		}
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	runtime.KeepAlive(sets)
+	b.ReportMetric((float64(after.HeapAlloc)-float64(before.HeapAlloc))/float64(len(sets)), "B/set")
 }
 
 // nestedRanges returns n single addresses and queries for them. All but a

@@ -149,6 +149,29 @@ func BenchmarkBuild(b *testing.B) {
 	}
 }
 
+func TestBuildBartFrozen(t *testing.T) {
+	ranges := []netipx.IPRange{
+		netipx.MustParseIPRange("10.0.0.0-10.0.0.127"),
+		netipx.MustParseIPRange("10.0.0.128-10.0.0.255"),
+		netipx.MustParseIPRange("2001:db8::3-2001:db8::a"),
+	}
+	for _, input := range [][]netipx.IPRange{nil, ranges} {
+		got, ok := buildBartFrozen(input)
+		if !ok {
+			t.Fatalf("buildBartFrozen(%v) skipped the input", input)
+		}
+		want, _ := buildNetipx(input)
+		for _, r := range ranges {
+			for _, ip := range []netip.Addr{r.From().Prev(), r.From(), r.To(), r.To().Next()} {
+				q := []netip.Addr{ip}
+				if got(q) != want(q) {
+					t.Errorf("LiteFrozen and netipx disagree on %v for %v", ip, input)
+				}
+			}
+		}
+	}
+}
+
 func TestBoundsOfSkipsInvalidRanges(t *testing.T) {
 	v4, v6 := boundsOf([]netipx.IPRange{
 		{},

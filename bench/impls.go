@@ -41,6 +41,7 @@ var impls = []impl{
 	{"B-jump", buildJump},
 	{"public", buildPublic},
 	{"bart", buildBart},
+	{"bart-frozen", buildBartFrozen},
 	{"netipds", buildNetipds},
 	{"mmdb", buildMMDB},
 }
@@ -145,18 +146,43 @@ func buildPublic(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
 }
 
 func buildBart(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
-	prefixes, ok := prefixesOf(ranges)
-	if !ok {
+	t := newBartLite(ranges)
+	if t == nil {
 		return nil, false
-	}
-	t := new(bart.Lite)
-	for _, p := range prefixes {
-		t.Insert(p)
 	}
 	return func(q []netip.Addr) int {
 		hits := 0
 		for _, ip := range q {
 			if t.Contains(ip) {
+				hits++
+			}
+		}
+		return hits
+	}, true
+}
+
+func newBartLite(ranges []netipx.IPRange) *bart.Lite {
+	prefixes, ok := prefixesOf(ranges)
+	if !ok {
+		return nil
+	}
+	t := new(bart.Lite)
+	for _, p := range prefixes {
+		t.Insert(p)
+	}
+	return t
+}
+
+func buildBartFrozen(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
+	t := newBartLite(ranges)
+	if t == nil {
+		return nil, false
+	}
+	frozen := t.AggregatePersist().Freeze()
+	return func(q []netip.Addr) int {
+		hits := 0
+		for _, ip := range q {
+			if frozen.Contains(ip) {
 				hits++
 			}
 		}
