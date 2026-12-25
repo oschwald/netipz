@@ -10,6 +10,9 @@
 - `IPSet.RemoveFreePrefix` returns `ok` true only if it removed a prefix. It
   skips IPv4 blocks for a length above 32. Before, it could return an invalid
   prefix and a set that did not change. This differs from netipx.
+- `IPSet.Contains` can be faster on large IPv4 sets with dense,
+  /24-aligned boundaries and on misses in empty /14s of large, sparse
+  IPv6 sets. The indexes can use more memory.
 
 ## 0.1.0 - 2026-12-12
 

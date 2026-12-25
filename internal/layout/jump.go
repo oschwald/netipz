@@ -45,14 +45,21 @@ const (
 	// one bucket. With no limit such a set had a table for each few bits
 	// of the key, and a lookup in it was slower than a binary search.
 	maxDepth = 3
+
+	// The IPv6 filter records which /14s can contain a member.
+	occupiedBits  = 14
+	occupiedShift = 64 - occupiedBits
 )
 
-// Jump4 is a boundary array with a jump table.
+// Jump4 indexes IPv4 boundaries with a jump table or a /24 bitmap.
+// Small sets use the boundary array alone.
 //
 //nolint:govet // The lookup benchmarks ran with this field order.
 type Jump4 struct {
 	b       []uint32
 	offsets []uint32
+	// If pages is non-nil, the jump table fields stay zero.
+	pages *pages4
 	// kids is nil if no bucket has a table of its own. Most tables have
 	// none, and a small set must not pay for the fields.
 	kids *kids[Jump4]
@@ -62,6 +69,19 @@ type Jump4 struct {
 	prefixBits uint8
 	// indexShift moves the index bits to the bottom of the key.
 	indexShift uint8
+}
+
+// For sets made of whole /24s, one bit marks each /24 where membership
+// changes. Each /16 selects a page of 256 bits.
+type pages4 struct {
+	pages []page4
+	index [1 << 16]uint16
+}
+
+type page4 struct {
+	mask [4]uint64
+	base uint32   // boundaries before this page
+	rank [4]uint8 // boundaries within this page before each word, at most 192
 }
 
 // kids holds the tables of the buckets that have one.
@@ -79,6 +99,9 @@ type kids[J any] struct {
 // not copy it, so b must not change.
 func NewJump4(b []uint32) *Jump4 {
 	checkLen(len(b))
+	if pages := newPages4(b); pages != nil {
+		return &Jump4{b: b, pages: pages}
+	}
 	j := new(Jump4)
 	j.init(b, 1)
 	return j
@@ -89,6 +112,9 @@ func (j *Jump4) Bounds() []uint32 { return j.b }
 
 // Contains reports whether x is in the set.
 func (j *Jump4) Contains(x uint32) bool {
+	if j.pages != nil {
+		return j.pages.rank(x)&1 == 1
+	}
 	// A set this small has no table.
 	if len(j.b) < window {
 		return Rank4(j.b, x)&1 == 1
@@ -147,10 +173,13 @@ func (j *Jump4) OverlapsSpan(from, to uint32) bool {
 	return r&1 == 1 || (r < len(j.b) && j.b[r] <= to)
 }
 
-// Rank returns the count of boundaries at or below x. It is Contains with
-// the count and not only its parity, so a change to one goes to both.
-// Contains built on Rank was up to 5% slower.
+// Rank returns the count of boundaries at or below x.
+// Rank and Contains share the bitmap lookup. Keep their jump table loops
+// in sync. Calling Rank from Contains on that path was up to 5% slower.
 func (j *Jump4) Rank(x uint32) int {
+	if j.pages != nil {
+		return j.pages.rank(x)
+	}
 	// A set this small has no table.
 	if len(j.b) < window {
 		return Rank4(j.b, x)
@@ -248,6 +277,72 @@ func (j *Jump4) init(b []uint32, depth int) {
 	j.kids = k
 }
 
+func newPages4(b []uint32) *pages4 {
+	// The page index alone costs 128 KiB. Use it only when the
+	// ordinary jump table would take at least 512 KiB.
+	if len(b) < 1<<17 {
+		return nil
+	}
+
+	// Each new /16 needs a page. A gap before it needs one more,
+	// since all the empty /16s in a gap share a rank.
+	const blocks = 1 << 16
+	n, prev := 0, -1
+	for _, k := range b {
+		if k&255 != 0 {
+			return nil
+		}
+		h := int(k >> 16)
+		n += min(h-prev, 2)
+		prev = h
+	}
+	if prev < blocks-1 {
+		n++
+	}
+	// At eight boundaries per page, the pages cost five bytes per boundary.
+	if n > len(b)/8 {
+		return nil
+	}
+
+	p := &pages4{pages: make([]page4, n)}
+	h, pos := 0, 0
+	for i := range p.pages {
+		page := &p.pages[i]
+		page.base = uint32(pos)
+		next := blocks
+		if pos < len(b) {
+			next = int(b[pos] >> 16)
+		}
+		if h < next {
+			for ; h < next; h++ {
+				p.index[h] = uint16(i)
+			}
+			continue
+		}
+		p.index[h] = uint16(i)
+		for pos < len(b) && int(b[pos]>>16) == h {
+			k := b[pos]
+			page.mask[k>>14&3] |= 1 << (k >> 8 & 63)
+			pos++
+		}
+		h++
+		rank := 0
+		for w, mask := range page.mask {
+			page.rank[w] = uint8(rank)
+			rank += bits.OnesCount64(mask)
+		}
+	}
+	return p
+}
+
+// rank counts the boundaries through x. Shift out the bits above x.
+func (p *pages4) rank(x uint32) int {
+	page := &p.pages[p.index[x>>16]]
+	w := x >> 14 & 3
+	mask := page.mask[w] << (63 - (x >> 8 & 63))
+	return int(page.base) + int(page.rank[w]) + bits.OnesCount64(mask)
+}
+
 // index returns the table index for k: the bits of k that follow the
 // common prefix.
 func (j *Jump4) index(k uint32) uint32 {
@@ -270,17 +365,20 @@ func (j *Jump4) child(h uint) *Jump4 {
 	return &k.tables[int(k.rank[h>>6])+bits.OnesCount64(word&(bit-1))]
 }
 
-// Jump6 is Jump4 for IPv6 keys.
+// Jump6 indexes IPv6 boundaries with a jump table. Large, sparse sets
+// also use a filter to reject addresses in empty /14s.
 //
 //nolint:govet // The lookup benchmarks ran with this field order.
 type Jump6 struct {
 	b           []U128
 	offsets     []uint32
 	kids        *kids[Jump6]
-	first, last U128
+	occupied    *[1 << occupiedBits]bool
+	first, last uint64 // high words of the first and last boundaries
 	prefixBits  uint8
 	// indexShift moves the index bits to the bottom of a uint64.
 	indexShift uint8
+	skipEmpty  bool
 }
 
 // NewJump6 returns a Jump6 for the boundary array b. It keeps b and does
@@ -289,6 +387,9 @@ func NewJump6(b []U128) *Jump6 {
 	checkLen(len(b))
 	j := new(Jump6)
 	j.init(b, 1)
+	if len(b) >= 1<<14 {
+		j.occupied = occupied6(b)
+	}
 	return j
 }
 
@@ -297,36 +398,7 @@ func (j *Jump6) Bounds() []U128 { return j.b }
 
 // Contains reports whether x is in the set.
 func (j *Jump6) Contains(x U128) bool {
-	// A set this small has no table.
-	if len(j.b) < window {
-		return Rank6(j.b, x)&1 == 1
-	}
-	rank := 0
-	for {
-		if above6(j.first, x) == 1 {
-			return rank&1 == 1
-		}
-		if above6(j.last, x) == 0 {
-			return (rank+len(j.b))&1 == 1
-		}
-		h := j.index(x)
-		lo, hi := int(j.offsets[h]), int(j.offsets[h+1])
-		if hi-lo <= window {
-			// The window must not run past the array, so it can start
-			// before the bucket. Each boundary before the bucket is
-			// below x, so the count stays right.
-			start := min(lo, len(j.b)-window)
-			w := (*[4]U128)(j.b[start:])
-			above := above6(w[0], x) ^ above6(w[1], x) ^ above6(w[2], x) ^ above6(w[3], x)
-			return ((rank+start)^above)&1 == 1
-		}
-		rank += lo
-		child := j.child(uint(h))
-		if child == nil {
-			return (rank+Rank6(j.b[lo:hi], x))&1 == 1
-		}
-		j = child
-	}
+	return (j.occupied == nil || j.occupied[x.Hi>>occupiedShift]) && j.Rank(x)&1 == 1
 }
 
 // ContainsSpan reports whether every key of the span is in the set. The
@@ -352,14 +424,17 @@ func (j *Jump6) Rank(x U128) int {
 	}
 	rank := 0
 	for {
-		if above6(j.first, x) == 1 {
+		if x.Hi < j.first || x.Hi == j.first && x.Lo < j.b[0].Lo {
 			return rank
 		}
-		if above6(j.last, x) == 0 {
+		if x.Hi > j.last || x.Hi == j.last && x.Lo >= j.b[len(j.b)-1].Lo {
 			return rank + len(j.b)
 		}
 		h := j.index(x)
 		lo, hi := int(j.offsets[h]), int(j.offsets[h+1])
+		if j.skipEmpty && lo == hi {
+			return rank + lo
+		}
 		if hi-lo <= window {
 			start := min(lo, len(j.b)-window)
 			w := (*[4]U128)(j.b[start:])
@@ -383,8 +458,8 @@ func (j *Jump6) init(b []U128, depth int) {
 	if len(b) < window {
 		return
 	}
-	j.first, j.last = b[0], b[len(b)-1]
-	prefixBits := commonPrefix6(j.first, j.last)
+	j.first, j.last = b[0].Hi, b[len(b)-1].Hi
+	prefixBits := commonPrefix6(b[0], b[len(b)-1])
 	tableBits := tableBitsFor(len(b), 128-prefixBits)
 	j.prefixBits = uint8(prefixBits)
 	j.indexShift = uint8(64 - tableBits)
@@ -393,16 +468,24 @@ func (j *Jump6) init(b []U128, depth int) {
 	for _, k := range b {
 		j.offsets[j.index(k)+1]++
 	}
+	empty := 0
 	for h := 1; h < len(j.offsets); h++ {
+		if j.offsets[h] == 0 {
+			empty++
+		}
 		j.offsets[h] += j.offsets[h-1]
 	}
+
+	// Skipping a boundary read pays for the branch on large arrays.
+	// On smaller arrays the branch needs to be predictable too.
+	buckets := len(j.offsets) - 1
+	j.skipEmpty = len(b) >= 1<<19 || len(b) >= 1<<16 && empty*4 >= buckets*3
 
 	// With a table of one bucket, a child would get the same boundaries as
 	// this table and the recursion would not end.
 	if tableBits == 0 || depth == maxDepth {
 		return
 	}
-	buckets := len(j.offsets) - 1
 	children := 0
 	for h := range buckets {
 		if j.offsets[h+1]-j.offsets[h] > maxBucket {
@@ -431,6 +514,31 @@ func (j *Jump6) init(b []U128, depth int) {
 		k.tables[len(k.tables)-1].init(b[lo:hi], depth+1)
 	}
 	j.kids = k
+}
+
+// occupied6 lets a lookup reject an address in an empty /14 before
+// reading the jump table. Keep it only for large, sparse sets.
+func occupied6(b []U128) *[1 << occupiedBits]bool {
+	// Copy the filter to the heap only if we keep it.
+	var occupied [1 << occupiedBits]bool
+	count := 0
+	for i := 0; i < len(b); i += 2 {
+		last := len(occupied) - 1
+		if i+1 < len(b) {
+			// Mark the end bucket too. A false positive only costs a lookup.
+			last = int(b[i+1].Hi >> occupiedShift)
+		}
+		for h := int(b[i].Hi >> occupiedShift); h <= last; h++ {
+			if !occupied[h] {
+				occupied[h] = true
+				count++
+				if count > len(occupied)/16 {
+					return nil
+				}
+			}
+		}
+	}
+	return new(occupied)
 }
 
 func (j *Jump6) index(k U128) uint64 {
