@@ -295,6 +295,59 @@ func TestOverlapsNilOnEmptySet(t *testing.T) {
 	}
 }
 
+func TestOverlapsCompactSets(t *testing.T) {
+	var a, b IPSetBuilder
+	// The complement drops the boundary at zero. Include one extra /24
+	// so it still has enough boundaries for the IPv4 bitmap.
+	for i := 0; i <= 1<<17; i += 2 {
+		ip := netip.AddrFrom4([4]byte{byte(i >> 16), byte(i >> 8), byte(i), 0})
+		a.AddPrefix(netip.PrefixFrom(ip, 24))
+	}
+	for i := 0; i < 1<<16; i += 2 {
+		ip := netip.AddrFrom16([16]byte{0x20, 1, 0, 1, byte(i >> 8), byte(i)})
+		b.AddPrefix(netip.PrefixFrom(ip, 48))
+	}
+	v4, v6 := build(t, &a), build(t, &b)
+	for _, tc := range []struct {
+		left, right *IPSet
+		want        bool
+	}{
+		{v4, &IPSet{}, false},
+		{v4, v6, false},
+		{v4, v4, true},
+		{v4, setOf(t, "0.0.0.0/32"), true},
+		{v4, setOf(t, "0.0.1.0/24", "0.0.2.1/32"), true},
+		{v4, setOf(t, "0.0.1.0/24", "128.0.0.0/1"), false},
+		{v4, setOf(t, "0.0.0.0/0"), true},
+		{v6, setOf(t, "2001:1:1::/48", "2001:1:2::1/128"), true},
+		{v6, setOf(t, "2001:1:1::/48", "8000::/1"), false},
+		{v6, setOf(t, "::/0"), true},
+	} {
+		check := func() {
+			if tc.left.Overlaps(tc.right) != tc.want || tc.right.Overlaps(tc.left) != tc.want {
+				t.Fatalf("Overlaps disagrees with expected result %v", tc.want)
+			}
+		}
+		if n := testing.AllocsPerRun(3, check); n != 0 {
+			t.Fatalf("Overlaps allocated %v times", n)
+		}
+	}
+	// Both sets use a bitmap for the family under test.
+	for _, s := range []*IPSet{v4, v6} {
+		var other IPSetBuilder
+		other.AddSet(s)
+		other.Complement()
+		outside := build(t, &other)
+		if s.Overlaps(outside) || outside.Overlaps(s) {
+			t.Fatal("set overlaps its complement")
+		}
+		other.Add(s.Ranges()[0].From())
+		if !s.Overlaps(build(t, &other)) {
+			t.Fatal("missed an overlap at the first address")
+		}
+	}
+}
+
 // Two sets with the same addresses are the same value, whatever the steps
 // that made them. Tests that compare sets with reflect.DeepEqual depend on
 // it, and it holds for netipx.

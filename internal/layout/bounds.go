@@ -253,6 +253,16 @@ func complement[K any](b []K, ops *keyOps[K]) []K {
 	return append(out, b...)
 }
 
+func overlapsIndexed[K any](b []K, intersects func(K, K) bool, ops *keyOps[K]) bool {
+	for len(b) >= 2 {
+		if intersects(b[0], ops.prev(b[1])) {
+			return true
+		}
+		b = b[2:]
+	}
+	return len(b) != 0 && intersects(b[0], ops.highest)
+}
+
 func overlaps[K any](a, b []K, ops *keyOps[K]) bool {
 	var inA, inB bool
 	for i, j := 0, 0; i < len(a) || j < len(b); {

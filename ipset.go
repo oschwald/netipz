@@ -181,13 +181,11 @@ func (s *IPSet) ContainsPrefix(p netip.Prefix) bool {
 
 // Overlaps reports whether s and b share an address.
 func (s *IPSet) Overlaps(b *IPSet) bool {
-	a4, a6 := s.v4.Bounds(), s.v6.Bounds()
-	// netipx does not read b if s is empty, so a nil b is not an error
-	// there.
-	if len(a4)+len(a6) == 0 {
+	// As in netipx, an empty receiver doesn't read b, which can be nil.
+	if s.v4.Len() == 0 && s.v6.Len() == 0 {
 		return false
 	}
-	return layout.Overlaps4(a4, b.v4.Bounds()) || layout.Overlaps6(a6, b.v6.Bounds())
+	return s == b || s.v4.Overlaps(&b.v4) || s.v6.Overlaps(&b.v6)
 }
 
 // OverlapsRange reports whether at least one address of r is in s. It
@@ -246,15 +244,17 @@ func (s *IPSet) RemoveFreePrefix(bitLen uint8) (p netip.Prefix, newSet *IPSet, o
 			next = add128(last, layout.U128{Lo: 1})
 		}
 	}
+	var b4 []uint32
+	var b6 []layout.U128
 	if bitLen <= 32 {
-		b4 := s.v4.Bounds()
+		b4 = s.v4.Bounds()
 		for i := 0; i < len(b4); i += 2 {
 			from, to := span4At(b4, i)
 			consider(from, to, true, 32)
 		}
 	}
 	if bitLen <= 128 {
-		b6 := s.v6.Bounds()
+		b6 = s.v6.Bounds()
 		for i := 0; i < len(b6); i += 2 {
 			from, to := span6At(b6, i)
 			consider(from, to, false, 128)
@@ -265,7 +265,7 @@ func (s *IPSet) RemoveFreePrefix(bitLen uint8) (p netip.Prefix, newSet *IPSet, o
 	}
 
 	p = netip.PrefixFrom(keyPrefix(block, 0, blockIs4).Addr(), int(bitLen))
-	return p, s.without(p), true
+	return p, s.without(p, b4, b6), true
 }
 
 // span4At returns the first and the last key of the range that starts at
@@ -303,17 +303,17 @@ func prefixKeys6(p netip.Prefix) (from, to layout.U128) {
 	return from, or128(from, host)
 }
 
-// without returns s with every address of p taken out. p must be valid.
-func (s *IPSet) without(p netip.Prefix) *IPSet {
+// Reuse the boundaries from the search so a bitmap expands only once.
+func (s *IPSet) without(p netip.Prefix, b4 []uint32, b6 []layout.U128) *IPSet {
 	if p.Addr().Is4() {
 		from, to := prefixKeys4(p)
 		cut := layout.FromSpans4([]layout.Span[uint32]{{From: from, To: to}})
-		v4 := layout.Merge4(s.v4.Bounds(), cut, layout.Subtract)
+		v4 := layout.Merge4(b4, cut, layout.Subtract)
 		return &IPSet{v4: *layout.NewJump4(v4), v6: s.v6}
 	}
 	from, to := prefixKeys6(p)
 	cut := layout.FromSpans6([]layout.Span[layout.U128]{{From: from, To: to}})
-	v6 := layout.Merge6(s.v6.Bounds(), cut, layout.Subtract)
+	v6 := layout.Merge6(b6, cut, layout.Subtract)
 	return &IPSet{v4: s.v4, v6: *layout.NewJump6(v6)}
 }
 

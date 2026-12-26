@@ -154,6 +154,19 @@ func (j *Jump4) Equal(o *Jump4) bool {
 		slices.Equal(a.special, b.special)
 }
 
+// Overlaps reports whether j and o share a key.
+func (j *Jump4) Overlaps(o *Jump4) bool {
+	if j.pages == nil && o.pages == nil {
+		return Overlaps4(j.b, o.b)
+	}
+	// Probe the bitmap with the other set's ranges. If both sets have
+	// bitmaps, expand only the smaller one.
+	if j.pages == nil || o.pages != nil && j.Len() < o.Len() {
+		j, o = o, j
+	}
+	return overlapsIndexed(o.Bounds(), j.OverlapsSpan, &ops4)
+}
+
 // Contains reports whether x is in the set.
 func (j *Jump4) Contains(x uint32) bool {
 	if p := j.pages; p != nil {
@@ -471,6 +484,19 @@ func (j *Jump6) Equal(o *Jump6) bool {
 	}
 	return a.first == b.first && slices.Equal(a.starts, b.starts) && slices.Equal(a.keys, b.keys) &&
 		slices.Equal(a.fine, b.fine)
+}
+
+// Overlaps reports whether j and o share a key.
+func (j *Jump6) Overlaps(o *Jump6) bool {
+	if j.bitmap == nil && o.bitmap == nil {
+		return Overlaps6(j.b, o.b)
+	}
+	// Probe the bitmap with the other set's ranges. If both sets have
+	// bitmaps, expand only the smaller one.
+	if j.bitmap == nil || o.bitmap != nil && j.Len() < o.Len() {
+		j, o = o, j
+	}
+	return overlapsIndexed(o.Bounds(), j.OverlapsSpan, &ops6)
 }
 
 // Contains reports whether x is in the set.
