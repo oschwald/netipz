@@ -58,16 +58,17 @@ that still uses netipx, make a new one from `From` and `To`.
 ## Performance
 
 In [benchmarks](bench/RESULTS.md) that requested 1 million ranges,
-netipx took 6.6 to 79 times as long as netipz for batches of independent
+netipx took 6.2 to 79 times as long as netipz for batches of independent
 random lookups. Most queries missed. When each lookup depended on the
-previous result, netipx took 2.2 times as long on IPv6 and 18 times as
+previous result, netipx took 3.3 times as long on IPv6 and 19 times as
 long on IPv4.
 
 The largest gain came from the IPv4 test with 1 million requested
 prefixes. Its range boundaries all fall on /24s and are dense enough
 for a bitmap. At 100,000 prefixes, the boundaries are too sparse, so
-netipz uses the regular jump table. A few unaligned boundaries require
-an exact search only in the /16s that contain them.
+netipz uses the regular jump table. On the Internet routing table,
+adding 1,000 prefixes in 10.0.0.0/8 kept the bitmap. Hits on those
+prefixes took 9.34 ns, compared with 3.18 ns for the original routes.
 
 The table shows median ns per `Contains` call in 3 runs on an Intel
 Core Ultra 7 265K. Each lookup uses a new random address. The generator
@@ -75,19 +76,20 @@ uses prefix lengths like those in a routing table.
 
 | Requested input          | netipx | netipz |
 | ------------------------ | -----: | -----: |
-| IPv4, 100,000 prefixes   | 115.00 |   4.91 |
-| IPv4, 1,000,000 prefixes | 258.40 |   3.27 |
-| IPv6, 100,000 prefixes   | 113.40 |  10.20 |
-| IPv6, 1,000,000 prefixes | 275.40 |  41.81 |
+| IPv4, 100,000 prefixes   | 115.60 |   4.91 |
+| IPv4, 1,000,000 prefixes | 259.90 |   3.27 |
+| IPv6, 100,000 prefixes   | 113.80 |  10.19 |
+| IPv6, 1,000,000 prefixes | 276.00 |  44.81 |
 
 At 1 million requested prefixes, netipz used 4.9 bytes per merged IPv4
 range and 36.2 per IPv6 range. netipx used 48 bytes for both. On the
-IPv4 input, `ContainsPrefix` took 6.14 ns per query in netipz and
-4.14 ms in netipx.
+IPv4 input, `ContainsPrefix` took 6.15 ns per query in netipz and
+4.12 ms in netipx.
 
 Small sets have different trade-offs. An empty set used 176 bytes in
-netipz and 24 in netipx. In the API benchmarks, `Ranges` took longer in
-netipz on sets of 10 and 1,000 ranges.
+netipz and 24 in netipx. With 10 ranges, netipx returned `Ranges`
+faster for both address families. At 1,000 ranges, the faster package
+varied between runs.
 
 [bench/RESULTS.md](bench/RESULTS.md) covers build times, set operations
 and other inputs. It also compares netipz with
@@ -163,9 +165,10 @@ jump table.
 
 Large, dense sets can use bitmaps in place of the jump table. IPv4
 stores one membership bit per /24. IPv6 starts with a /16 table and
-checks smaller blocks down to /48 as needed. A few finer boundaries
-affect only their IPv4 /16 or IPv6 /32. If too many boundaries need
-the full address, netipz uses a jump table.
+checks smaller blocks down to /48 as needed. The bitmap uses exact
+searches in IPv4 /16s and IPv6 /32s with finer boundaries. If too
+many keys need exact searches or the index would take too much
+space, netipz uses a jump table for that family.
 
 The bitmaps keep aligned boundaries as offsets within each /16.
 `Ranges` converts them directly into the result. Union, intersection
