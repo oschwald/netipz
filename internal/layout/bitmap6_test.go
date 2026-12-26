@@ -99,18 +99,18 @@ func TestJump6Bitmap(t *testing.T) {
 func TestJump6BitmapLimits(t *testing.T) {
 	b := make([]U128, 1<<15)
 	for i := range b {
-		b[i].Hi = uint64(i) << 16
+		b[i].Hi = uint64(i/4096)<<32 | uint64(i%4096)<<16
 	}
 	if NewJump6(b[:len(b)-1]).bitmap != nil {
 		t.Fatal("built an IPv6 bitmap below the minimum size")
 	}
-	for i := range len(b) / 128 {
+	for i := range len(b) / 32 {
 		b[i].Lo = 1
 	}
 	if NewJump6(b).bitmap == nil {
 		t.Fatal("discarded a dense bitmap at the limit for fine boundaries")
 	}
-	b[len(b)/128].Lo = 1
+	b[len(b)/32].Lo = 1
 	if NewJump6(b).bitmap != nil {
 		t.Fatal("built a bitmap with too many fine boundaries")
 	}
@@ -120,5 +120,66 @@ func TestJump6BitmapLimits(t *testing.T) {
 	}
 	if NewJump6(b).bitmap != nil {
 		t.Fatal("built a bitmap for sparse /24s")
+	}
+}
+
+func TestJump6MixedRoutes(t *testing.T) {
+	// A distant /8 widens the offset table. The /64s share one /32.
+	var b []U128
+	for i := range 1 << 16 {
+		b = append(b, U128{Hi: 0x2001000000000000 | uint64(i)<<17})
+	}
+	b = append(b, U128{Hi: 0xfd00 << 48}, U128{Hi: 0xfe00 << 48})
+	if NewJump6(b).bitmap == nil {
+		t.Fatal("one distant prefix disabled the bitmap")
+	}
+	for i := range 2000 {
+		b = append(b, U128{Hi: 0xfe80000100000001 + uint64(i)})
+	}
+	j := NewJump6(b)
+	if j.bitmap == nil || j.bitmap.fineIndex == nil {
+		t.Fatal("missing bitmap or index for the /64s")
+	}
+	if !slices.Equal(j.Bounds(), b) {
+		t.Fatal("mixed routes changed during export")
+	}
+	for i, x := range b {
+		if j.Rank(x) != i+1 || j.Contains(x) != (i%2 == 0) {
+			t.Fatalf("wrong rank or membership at %v", x)
+		}
+	}
+	for _, i := range []int{100, len(b) - 3} {
+		changed := slices.Clone(b)
+		if i == 100 {
+			changed[i].Hi -= 1 << 16
+		} else {
+			changed[i].Lo++
+		}
+		if j.Equal(NewJump6(changed)) {
+			t.Fatalf("ignored changed boundary %d", i)
+		}
+	}
+	// With every key in one /32, one interior /128 forces exact searches.
+	packed := slices.Clone(b[:1<<16])
+	packed = packed[:1<<15]
+	packed[1].Lo = 1
+	if NewJump6(packed).bitmap != nil {
+		t.Fatal("used the bitmap when every lookup in the /32 needs rank")
+	}
+}
+
+func TestJump6PageLimit(t *testing.T) {
+	for _, n := range []int{65_534, 65_535} {
+		k := make([]U128, 6*n)
+		for i := range k {
+			k[i].Hi = uint64(i/6)<<40 | uint64(i%6)<<32
+		}
+		j := NewJump6(k)
+		if (j.bitmap != nil) != (n == 65_534) {
+			t.Fatal("wrong layout", n)
+		}
+		if !j.Contains(k[6*n-6]) || j.Contains(k[len(k)-1]) || !slices.Equal(k, j.Bounds()) {
+			t.Fatal("wrong result", n)
+		}
 	}
 }
