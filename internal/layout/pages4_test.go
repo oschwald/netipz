@@ -73,3 +73,50 @@ func TestJump4MixedPages(t *testing.T) {
 		}
 	}
 }
+
+func TestJump4ExceptionBudget(t *testing.T) {
+	// Eight boundaries per /16, followed by 1,000 hosts in separate /16s.
+	// The hosts need exact keys but no bitmap pages.
+	b := make([]uint32, 0, 1<<17+2000)
+	for i := range 1 << 17 {
+		b = append(b, uint32(i)<<13)
+	}
+	for i := range 1000 {
+		host := uint32(1<<14+i)<<16 | 1
+		b = append(b, host, host+1)
+	}
+	j := NewJump4(b)
+	if j.pages == nil || len(j.pages.exceptions) != 1000 {
+		t.Fatal("lost the bitmap after adding 1,000 hosts")
+	}
+	for i, x := range b {
+		if j.Rank(x) != i+1 || j.Contains(x) != (i%2 == 0) {
+			t.Fatalf("wrong rank or membership at %#x", x)
+		}
+	}
+	// Shift an interior boundary without changing the number of keys.
+	for _, i := range []int{1, len(b) - 3} {
+		changed := slices.Clone(b)
+		if i == 1 {
+			changed[i] += 256
+		} else {
+			changed[i]++
+		}
+		if j.Equal(NewJump4(changed)) {
+			t.Fatalf("ignored changed boundary %d", i)
+		}
+	}
+
+	// One unaligned boundary in each populated /16 moves every key to
+	// the exact search, even though fewer than 1% of keys are unaligned.
+	dense := make([]uint32, 1<<17)
+	for i := range dense {
+		dense[i] = uint32(i) << 8
+		if i%256 == 0 {
+			dense[i]++
+		}
+	}
+	if NewJump4(dense).pages != nil {
+		t.Fatal("built a bitmap with no aligned blocks")
+	}
+}

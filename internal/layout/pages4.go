@@ -25,32 +25,35 @@ func newPages4(b []uint32) *pages4 {
 		return nil
 	}
 	// Consecutive empty /16s share one page. Their rank is constant.
-	n, active, extra, unaligned := 0, 0, 0, 0
-	prev, lastException := -1, -1
-	for _, k := range b {
-		h := int(k >> 16)
-		if h != prev {
-			n += min(h-prev, 2)
-			active++
-			prev = h
+	n, active, extra, exact := 0, 0, 0, 0
+	prev := -1
+	for i := 0; i < len(b); {
+		h := int(b[i] >> 16)
+		n += min(h-prev, 2)
+		active++
+		prev = h
+		start := i
+		var low uint32
+		for i < len(b) && int(b[i]>>16) == h {
+			low |= b[i]
+			i++
 		}
-		if k&255 != 0 {
-			unaligned++
-			if unaligned > len(b)/128 {
+		if low&255 != 0 {
+			extra++
+			// One fine boundary moves every lookup in this /16 to
+			// the exact search. Bound the cost of storing all its keys.
+			exact += i - start
+			if exact > len(b)/16 {
 				return nil
-			}
-			if h != lastException {
-				extra++
-				lastException = h
 			}
 		}
 	}
 	if prev < 1<<16-1 {
 		n++
 	}
-	// The 128 KiB index needs a large set. Require at least eight
-	// boundaries per page to cover the cost of the membership bits.
-	if n > len(b)/8 {
+	// The 128 KiB index needs a large set. Count only the pages
+	// that store membership bits. Exceptions have no bitmap.
+	if n-extra > len(b)/8 {
 		return nil
 	}
 	p := &pages4{
@@ -59,6 +62,7 @@ func newPages4(b []uint32) *pages4 {
 		prefixes:   make([]uint16, 0, active),
 		low:        make([]byte, len(b)),
 		exceptions: make([]exception4, 0, extra),
+		special:    make([]uint32, 0, exact),
 	}
 	p.init(b)
 	return p
