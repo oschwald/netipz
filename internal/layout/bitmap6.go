@@ -1,0 +1,316 @@
+package layout
+
+import "math/bits"
+
+// bitmap6 indexes sets whose boundaries mostly fall on /48s. The first
+// two tables select a /24. Each page holds membership at the start of
+// its 256 children and marks the children that need a closer look.
+type bitmap6 struct {
+	index24 []uint16
+	pages32 []page6
+	leaves  []uint32
+	small   [][4]uint16
+	pages40 []page6
+	pages48 [][4]uint64
+
+	// For rank and iteration, store bits 16 through 47 of each aligned
+	// boundary, grouped by /16. Keep the other boundaries in full.
+	starts []uint32
+	keys   []uint32
+	fine   []U128
+	first  uint64
+
+	// In both tables, 0 means empty and 1 means full. The other entries
+	// index a row in index24 or a page in pages32.
+	index16 [1 << 16]uint16
+}
+
+type page6 struct {
+	members  [4]uint64
+	children [4]uint64
+	base     uint32   // first entry in leaves or pages48
+	rank     [4]uint8 // children before each word, at most 192
+}
+
+// Each /32 with interior boundaries gets one entry in leaves. The top
+// two bits select a /40 page, a full rank lookup, or up to four /48
+// offsets. For the offsets, the next two bits hold the count minus one.
+const (
+	leafPage       uint32 = 1 << 30
+	leafExact      uint32 = 2 << 30
+	leafCountShift        = 28
+	leafIndexMask         = 1<<leafCountShift - 1
+)
+
+type sizes6 struct {
+	rows, pages, leaves, small, mid, last int
+	fine                                  int
+	first16, last16                       uint64
+}
+
+func newBitmap6(b []U128) *bitmap6 {
+	// The /16 table alone costs 128 KiB. The upper limit keeps page
+	// counts and leaf indexes within the space reserved for them.
+	if len(b) < 1<<15 || len(b) > 1<<25 {
+		return nil
+	}
+	size, ok := measure6(b)
+	if !ok {
+		return nil
+	}
+	t := &bitmap6{
+		index24: make([]uint16, size.rows*256),
+		pages32: make([]page6, 2, size.pages+2),
+		leaves:  make([]uint32, 0, size.leaves),
+		small:   make([][4]uint16, 0, size.small),
+		pages40: make([]page6, 0, size.mid),
+		pages48: make([][4]uint64, 0, size.last),
+		first:   size.first16,
+		starts:  make([]uint32, size.last16-size.first16+2),
+		keys:    make([]uint32, 0, len(b)-size.fine),
+		fine:    make([]U128, 0, size.fine),
+	}
+	for _, x := range b {
+		if aligned48(x) {
+			t.starts[(x.Hi>>48)-t.first+1]++
+			t.keys = append(t.keys, uint32(x.Hi>>16))
+		} else {
+			t.fine = append(t.fine, x)
+		}
+	}
+	for i := 1; i < len(t.starts); i++ {
+		t.starts[i] += t.starts[i-1]
+	}
+	t.init(b)
+	return t
+}
+
+// measure6 sizes the tables before allocating them. Avoid building a
+// large bitmap only to discard it for a sparse or unaligned set.
+func measure6(b []U128) (sizes6, bool) {
+	var s sizes6
+	for i, x := range b {
+		if !aligned48(x) {
+			s.fine++
+			if s.fine > len(b)/128 {
+				return sizes6{}, false
+			}
+			continue
+		}
+		if i == s.fine {
+			s.first16 = x.Hi >> 48
+		}
+		s.last16 = x.Hi >> 48
+	}
+	if s.last16-s.first16 > uint64(len(b)/4) {
+		return sizes6{}, false
+	}
+	for i := 0; i < len(b); {
+		x := b[i]
+		if i == 0 || b[i-1].Hi>>48 != x.Hi>>48 {
+			s.rows++
+		}
+		if i == 0 || b[i-1].Hi>>40 != x.Hi>>40 {
+			s.pages++
+		}
+		// Only boundaries strictly inside this /32 need a leaf.
+		end := groupEnd(b, i, 32)
+		if uint32(x.Hi) == 0 && x.Lo == 0 {
+			i++
+		}
+		if i < end {
+			s.addLeaf(b[i:end])
+		}
+		i = end
+	}
+	// Reserve two entries for empty and full blocks in each uint16 table.
+	if s.rows+2 > 1<<16 || s.pages+2 > 1<<16 {
+		return sizes6{}, false
+	}
+	// Budget 13 bytes per boundary for the bitmap in addition to the
+	// four-byte offsets. A page holds two 32-byte masks and 8 bytes of rank.
+	bytes := 1<<17 + s.rows*512 + (s.pages+2+s.mid)*72 + s.leaves*4 + s.small*8 + s.last*32
+	return s, bytes <= len(b)*13
+}
+
+func aligned48(x U128) bool { return x.Lo == 0 && uint16(x.Hi) == 0 }
+
+// groupEnd returns the first index after the group that shares the
+// high bits of b[i]. shift counts the unused bits in the high word.
+func groupEnd(b []U128, i int, shift uint) int {
+	prefix := b[i].Hi >> shift
+	i++
+	for i < len(b) && b[i].Hi>>shift == prefix {
+		i++
+	}
+	return i
+}
+
+func (s *sizes6) addLeaf(b []U128) {
+	s.leaves++
+	pages := 0
+	for i, x := range b {
+		if !aligned48(x) {
+			return
+		}
+		if uint8(x.Hi>>16) != 0 &&
+			(i == 0 || b[i-1].Hi>>24 != x.Hi>>24 || uint8(b[i-1].Hi>>16) == 0) {
+			pages++
+		}
+	}
+	if len(b) <= 4 {
+		s.small++
+		return
+	}
+	s.mid++
+	s.last += pages
+}
+
+// init fills the /16 and /24 tables. A gap belongs to the set if the
+// preceding boundary count is odd.
+func (t *bitmap6) init(b []U128) {
+	for w := range t.pages32[1].members {
+		t.pages32[1].members[w] = ^uint64(0)
+	}
+	pos, row := 0, 0
+	for h := range t.index16 {
+		if pos == len(b) || int(b[pos].Hi>>48) != h {
+			t.index16[h] = uint16(pos & 1)
+			continue
+		}
+		t.index16[h] = uint16(row + 2)
+		slots := t.index24[row<<8 : row<<8+256]
+		row++
+		for i := range slots {
+			if pos == len(b) || int(b[pos].Hi>>40) != h<<8|i {
+				slots[i] = uint16(pos & 1)
+				continue
+			}
+			end := groupEnd(b, pos, 40)
+			slots[i] = uint16(len(t.pages32))
+			t.pages32 = append(t.pages32, t.page(b[pos:end], pos, 32))
+			pos = end
+		}
+	}
+}
+
+// page builds a /32 or /40 membership page. A boundary at the start
+// of a block toggles that bit. Each interior boundary toggles the next
+// bit and needs a child to resolve lookups inside the block.
+func (t *bitmap6) page(b []U128, before int, shift uint) page6 {
+	pg := page6{base: uint32(len(t.leaves))}
+	if shift == 24 {
+		pg.base = uint32(len(t.pages48))
+	}
+	var changes [4]uint64
+	for i := 0; i < len(b); {
+		x := b[i]
+		bit := int(uint8(x.Hi >> shift))
+		end := groupEnd(b, i, shift)
+		if x.Hi&(1<<shift-1) == 0 && x.Lo == 0 {
+			changes[bit>>6] ^= 1 << (bit & 63)
+			i++
+		}
+		if i < end {
+			pg.children[bit>>6] |= 1 << (bit & 63)
+			if shift == 32 {
+				t.addLeaf(b[i:end], before+i)
+			} else {
+				var mask [4]uint64
+				for _, k := range b[i:end] {
+					v := uint8(k.Hi >> 16)
+					mask[v>>6] |= 1 << (v & 63)
+				}
+				t.pages48 = append(t.pages48, membership(mask, before+i))
+			}
+			if (end-i)&1 != 0 && bit < 255 {
+				next := bit + 1
+				changes[next>>6] ^= 1 << (next & 63)
+			}
+		}
+		i = end
+	}
+	pg.members = membership(changes, before)
+	n := 0
+	for w, v := range pg.children {
+		pg.rank[w] = uint8(n)
+		n += bits.OnesCount64(v)
+	}
+	return pg
+}
+
+func (t *bitmap6) addLeaf(b []U128, before int) {
+	for _, x := range b {
+		if !aligned48(x) {
+			t.leaves = append(t.leaves, leafExact)
+			return
+		}
+	}
+	if len(b) <= 4 {
+		var keys [4]uint16
+		for i, x := range b {
+			keys[i] = uint16(x.Hi >> 16)
+		}
+		t.leaves = append(t.leaves, uint32(len(b)-1)<<leafCountShift|uint32(len(t.small)))
+		t.small = append(t.small, keys)
+		return
+	}
+	t.leaves = append(t.leaves, leafPage|uint32(len(t.pages40)))
+	t.pages40 = append(t.pages40, t.page(b, before, 24))
+}
+
+func (t *bitmap6) contains(row uint16, x U128) bool {
+	p := &t.pages32[t.index24[int(row-2)<<8|int(uint8(x.Hi>>40))]]
+	bit := uint8(x.Hi >> 32)
+	w, mask := bit>>6, uint64(1)<<(bit&63)
+	in := p.members[w]&mask != 0
+	if p.children[w]&mask == 0 {
+		return in
+	}
+	leaf := t.leaves[p.child(w, mask)]
+	switch {
+	case leaf < leafPage:
+		a := t.small[leaf&leafIndexMask]
+		n := leaf>>leafCountShift + 1
+		k := uint32(uint16(x.Hi >> 16))
+		// Zero padding never contributes a sign bit. As in Jump4.Contains,
+		// the parity of keys above x gives the parity at or below x.
+		above := (k - uint32(a[0])) ^ (k - uint32(a[1])) ^ (k - uint32(a[2])) ^ (k - uint32(a[3]))
+		return in != ((n^above>>31)&1 == 1)
+	case leaf == leafExact:
+		return t.rank(x)&1 != 0
+	default:
+		next := &t.pages40[leaf&leafIndexMask]
+		bit = uint8(x.Hi >> 24)
+		w, mask = bit>>6, uint64(1)<<(bit&63)
+		if next.children[w]&mask == 0 {
+			return next.members[w]&mask != 0
+		}
+		last := &t.pages48[next.child(w, mask)]
+		bit = uint8(x.Hi >> 16)
+		return last[bit>>6]&(uint64(1)<<(bit&63)) != 0
+	}
+}
+
+func (p *page6) child(word uint8, mask uint64) int {
+	return int(p.base) + int(p.rank[word]) + bits.OnesCount64(p.children[word]&(mask-1))
+}
+
+// rank adds the ranks in two disjoint sorted lists.
+func (t *bitmap6) rank(x U128) int {
+	h := x.Hi >> 48
+	r := 0
+	if h >= t.first {
+		i := h - t.first
+		if i >= uint64(len(t.starts)-1) {
+			r = len(t.keys)
+		} else {
+			lo, hi := t.starts[i], t.starts[i+1]
+			r = int(lo) + Rank4(t.keys[lo:hi], uint32(x.Hi>>16))
+		}
+	}
+	if len(t.fine) > 0 {
+		r += Rank6(t.fine, x)
+	}
+	return r
+}

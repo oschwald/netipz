@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"math"
 	"net/netip"
-	"slices"
 
 	"github.com/oschwald/netipz/internal/layout"
 )
@@ -24,8 +23,8 @@ const rangesChunk = 32
 // Ranges returns the set as a sorted list of ranges, IPv4 first. No two
 // ranges overlap or touch, so no shorter list exists.
 func (s *IPSet) Ranges() []IPRange {
-	n4, b6 := s.v4.Len(), s.v6.Bounds()
-	out := make([]IPRange, (n4+1)/2+(len(b6)+1)/2)
+	n4, n6 := s.v4.Len(), s.v6.Len()
+	out := make([]IPRange, (n4+1)/2+(n6+1)/2)
 	s.v4.Blocks(func(pos int, base uint32, low []byte) {
 		fillRanges4(out[pos/2:], pos, base, low, 8)
 	}, func(pos int, keys []uint32) {
@@ -35,36 +34,13 @@ func (s *IPSet) Ranges() []IPRange {
 		out[n4/2].to = layout.Addr4(math.MaxUint32)
 	}
 	out6 := out[(n4+1)/2:]
-
-	if len(b6) > 1 {
-		// The buffer is outside the loop, so the stack gets its zeros
-		// once, and not at all for a set with no IPv6 range.
-		var buf [rangesChunk][16]byte
-		for pairs := b6[:len(b6)&^1]; len(pairs) > 0; {
-			n := min(len(pairs), rangesChunk)
-			for i := 0; i < n; i += 2 {
-				from, to := pairs[i], pairs[i+1]
-				// to is the first key after the range.
-				if to.Lo == 0 {
-					to.Hi--
-				}
-				to.Lo--
-				binary.BigEndian.PutUint64(buf[i][:8], from.Hi)
-				binary.BigEndian.PutUint64(buf[i][8:], from.Lo)
-				binary.BigEndian.PutUint64(buf[i+1][:8], to.Hi)
-				binary.BigEndian.PutUint64(buf[i+1][8:], to.Lo)
-			}
-			for i := range n / 2 {
-				out6[i].from = netip.AddrFrom16(buf[2*i])
-				out6[i].to = netip.AddrFrom16(buf[2*i+1])
-			}
-			pairs, out6 = pairs[n:], out6[n/2:]
-		}
-	}
-	if len(b6)&1 == 1 {
-		highest := layout.U128{Hi: math.MaxUint64, Lo: math.MaxUint64}
-		out6[0].from = layout.Addr6(b6[len(b6)-1])
-		out6[0].to = layout.Addr6(highest)
+	s.v6.Blocks(func(pos int, base uint64, low []uint32) {
+		fillRanges6(out6[pos/2:], pos, base, low, nil)
+	}, func(pos int, keys []layout.U128) {
+		fillRanges6(out6[pos/2:], pos, 0, nil, keys)
+	})
+	if n6&1 != 0 {
+		out6[n6/2].to = layout.Addr6(layout.U128{Hi: math.MaxUint64, Lo: math.MaxUint64})
 	}
 	return out
 }
@@ -86,6 +62,58 @@ func fillRanges4[K byte | uint32](dst []IPRange, pos int, base uint32, keys []K,
 	}
 }
 
+// fillRanges6 converts either /48 offsets or full IPv6 keys. Write
+// both words of each address before loading the 16 bytes as a unit.
+func fillRanges6(dst []IPRange, pos int, base uint64, low []uint32, full []layout.U128) {
+	key := func(i int) layout.U128 {
+		if low != nil {
+			return layout.U128{Hi: base | uint64(low[i])<<16}
+		}
+		return full[i]
+	}
+	i := pos & 1
+	if i != 0 {
+		dst[0].to = layout.Addr6(sub128(key(0), layout.U128{Lo: 1}))
+		dst = dst[1:]
+	}
+	var buf [rangesChunk][16]byte
+	count := len(low) + len(full)
+	for i+1 < count {
+		n := min(rangesChunk, (count-i)&^1)
+		if low != nil {
+			keys := low[i : i+n]
+			for k := 0; k < n; k += 2 {
+				binary.BigEndian.PutUint64(buf[k][:8], base|uint64(keys[k])<<16)
+				binary.BigEndian.PutUint64(buf[k][8:], 0)
+				binary.BigEndian.PutUint64(buf[k+1][:8], (base|uint64(keys[k+1])<<16)-1)
+				binary.BigEndian.PutUint64(buf[k+1][8:], math.MaxUint64)
+			}
+		} else {
+			keys := full[i : i+n]
+			for k := 0; k < n; k += 2 {
+				from, to := keys[k], keys[k+1]
+				if to.Lo == 0 {
+					to.Hi--
+				}
+				to.Lo--
+				binary.BigEndian.PutUint64(buf[k][:8], from.Hi)
+				binary.BigEndian.PutUint64(buf[k][8:], from.Lo)
+				binary.BigEndian.PutUint64(buf[k+1][:8], to.Hi)
+				binary.BigEndian.PutUint64(buf[k+1][8:], to.Lo)
+			}
+		}
+		for k := range n / 2 {
+			dst[k].from = netip.AddrFrom16(buf[2*k])
+			dst[k].to = netip.AddrFrom16(buf[2*k+1])
+		}
+		dst = dst[n/2:]
+		i += n
+	}
+	if i < count {
+		dst[0].from = layout.Addr6(key(i))
+	}
+}
+
 // Prefixes returns the set as a sorted list of prefixes, IPv4 first. No
 // shorter list of prefixes covers exactly the set.
 func (s *IPSet) Prefixes() []netip.Prefix {
@@ -104,7 +132,7 @@ func (s *IPSet) Prefixes() []netip.Prefix {
 
 // Equal reports whether s and o hold the same addresses.
 func (s *IPSet) Equal(o *IPSet) bool {
-	return s.v4.Equal(&o.v4) && slices.Equal(s.v6.Bounds(), o.v6.Bounds())
+	return s.v4.Equal(&o.v4) && s.v6.Equal(&o.v6)
 }
 
 // Contains reports whether ip is in s. The set holds no zones, so an address

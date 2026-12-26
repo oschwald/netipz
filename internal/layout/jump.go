@@ -368,11 +368,12 @@ func (j *Jump4) child(h uint) *Jump4 {
 	return &k.tables[int(k.rank[h>>6])+bits.OnesCount64(word&(bit-1))]
 }
 
-// Jump6 indexes IPv6 boundaries with a jump table. Large, sparse sets
+// Jump6 uses a bitmap or a jump table. Large, sparse jump tables
 // also use a filter to reject addresses in empty /14s.
 //
 //nolint:govet // The lookup benchmarks ran with this field order.
 type Jump6 struct {
+	bitmap      *bitmap6
 	b           []U128
 	offsets     []uint32
 	kids        *kids[Jump6]
@@ -384,10 +385,12 @@ type Jump6 struct {
 	skipEmpty  bool
 }
 
-// NewJump6 returns a Jump6 for the boundary array b. It keeps b and does
-// not copy it, so b must not change.
+// NewJump6 indexes b. The caller must not modify b.
 func NewJump6(b []U128) *Jump6 {
 	checkLen(len(b))
+	if bitmap := newBitmap6(b); bitmap != nil {
+		return &Jump6{bitmap: bitmap}
+	}
 	j := new(Jump6)
 	j.init(b, 1)
 	if len(b) >= 1<<14 {
@@ -396,11 +399,89 @@ func NewJump6(b []U128) *Jump6 {
 	return j
 }
 
+// Len returns the number of boundaries.
+func (j *Jump6) Len() int {
+	if j.bitmap != nil {
+		return len(j.bitmap.keys) + len(j.bitmap.fine)
+	}
+	return len(j.b)
+}
+
 // Bounds returns the boundary array of j. The caller must not change it.
-func (j *Jump6) Bounds() []U128 { return j.b }
+func (j *Jump6) Bounds() []U128 {
+	if j.bitmap == nil {
+		return j.b
+	}
+	b := make([]U128, j.Len())
+	j.Blocks(func(pos int, base uint64, low []uint32) {
+		for i, k := range low {
+			b[pos+i].Hi = base | uint64(k)<<16
+		}
+	}, func(pos int, keys []U128) { copy(b[pos:], keys) })
+	return b
+}
+
+// Blocks visits the boundaries in order. Each call gives the starting
+// index and either /48 offsets from a common /16 or full IPv6 keys.
+// The caller must not change the slices.
+func (j *Jump6) Blocks(aligned func(int, uint64, []uint32), full func(int, []U128)) {
+	t := j.bitmap
+	if t == nil {
+		full(0, j.b)
+		return
+	}
+	// Merge runs of aligned keys with the intervening exact keys. An
+	// aligned key comes first on equal high words because its low word is zero.
+	fine := t.fine
+	pos := 0
+	for h, lo := range t.starts[:len(t.starts)-1] {
+		hi := t.starts[h+1]
+		base := (t.first + uint64(h)) << 48
+		for lo < hi {
+			next := base | uint64(t.keys[lo])<<16
+			n := 0
+			for n < len(fine) && fine[n].Hi < next {
+				n++
+			}
+			if n > 0 {
+				full(pos, fine[:n])
+				pos += n
+				fine = fine[n:]
+			}
+			end := hi
+			if len(fine) > 0 && fine[0].Hi < base|uint64(t.keys[hi-1])<<16 {
+				end = lo + uint32(Rank4(t.keys[lo:hi], uint32(fine[0].Hi>>16)))
+			}
+			aligned(pos, base, t.keys[lo:end])
+			pos += int(end - lo)
+			lo = end
+		}
+	}
+	if len(fine) > 0 {
+		full(pos, fine)
+	}
+}
+
+// Equal compares sets without rebuilding the boundaries. The boundaries
+// alone determine which representation both sets use.
+func (j *Jump6) Equal(o *Jump6) bool {
+	a, b := j.bitmap, o.bitmap
+	if a == nil || b == nil {
+		return a == b && slices.Equal(j.b, o.b)
+	}
+	return a.first == b.first && slices.Equal(a.starts, b.starts) && slices.Equal(a.keys, b.keys) &&
+		slices.Equal(a.fine, b.fine)
+}
 
 // Contains reports whether x is in the set.
 func (j *Jump6) Contains(x U128) bool {
+	if t := j.bitmap; t != nil {
+		row := t.index16[x.Hi>>48]
+		if row < 2 {
+			return row == 1
+		}
+		return t.contains(row, x)
+	}
 	return (j.occupied == nil || j.occupied[x.Hi>>occupiedShift]) && j.Rank(x)&1 == 1
 }
 
@@ -409,6 +490,9 @@ func (j *Jump6) Contains(x U128) bool {
 // from must not be above to.
 func (j *Jump6) ContainsSpan(from, to U128) bool {
 	r := j.Rank(from)
+	if j.bitmap != nil {
+		return r&1 == 1 && j.Rank(to) == r
+	}
 	return r&1 == 1 && (r == len(j.b) || to.Compare(j.b[r]) < 0)
 }
 
@@ -417,11 +501,17 @@ func (j *Jump6) ContainsSpan(from, to U128) bool {
 // from must not be above to.
 func (j *Jump6) OverlapsSpan(from, to U128) bool {
 	r := j.Rank(from)
+	if j.bitmap != nil {
+		return r&1 == 1 || j.Rank(to) > r
+	}
 	return r&1 == 1 || (r < len(j.b) && to.Compare(j.b[r]) >= 0)
 }
 
 // Rank returns the count of boundaries at or below x.
 func (j *Jump6) Rank(x U128) int {
+	if j.bitmap != nil {
+		return j.bitmap.rank(x)
+	}
 	if len(j.b) < window {
 		return Rank6(j.b, x)
 	}
