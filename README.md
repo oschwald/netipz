@@ -4,9 +4,8 @@ A replacement for [netipx](https://pkg.go.dev/go4.org/netipx) with a fast
 `IPSet`.
 
 `netipx.IPSet` does a binary search over a slice of ranges for each
-lookup. That gets slow when a set holds many networks. This package has
-the whole API of netipx, and `Contains` is 6 to 24 times faster on large
-sets. It needs only the standard library.
+lookup. netipz indexes the range boundaries and needs only the standard
+library.
 
 ```sh
 go get github.com/oschwald/netipz
@@ -58,46 +57,41 @@ that still uses netipx, make a new one from `From` and `To`.
 
 ## Performance
 
-`Contains`, in ns per lookup, with a new random address on each lookup.
-The sets hold prefixes with lengths like a routing table.
+In [benchmarks](bench/RESULTS.md) that requested 1 million ranges,
+netipx took 7.9 to 59 times as long as netipz for batches of independent
+random lookups. Most queries missed. When each lookup depended on the
+previous result, netipx took 4.4 times as long on IPv6 and 16 times as
+long on IPv4.
 
-| Set                      | netipx | netipz |
+The largest gain came from the IPv4 test with 1 million requested
+prefixes. Its range boundaries all fall on /24s and are dense enough
+for a bitmap. At 100,000 prefixes, the boundaries are too sparse, so
+netipz uses the regular jump table. One unaligned boundary also
+switches the entire IPv4 set to the jump table.
+
+The table shows median ns per `Contains` call in 3 runs on an Intel
+Core Ultra 7 265K. Each lookup uses a new random address. The generator
+uses prefix lengths like those in a routing table.
+
+| Requested input          | netipx | netipz |
 | ------------------------ | -----: | -----: |
-| IPv4, 100,000 prefixes   |    112 |    4.7 |
-| IPv4, 1,000,000 prefixes |    237 |    9.9 |
-| IPv6, 100,000 prefixes   |    109 |    9.6 |
-| IPv6, 1,000,000 prefixes |    245 |     38 |
+| IPv4, 100,000 prefixes   | 114.40 |   4.90 |
+| IPv4, 1,000,000 prefixes | 258.60 |   4.37 |
+| IPv6, 100,000 prefixes   | 111.20 |   9.44 |
+| IPv6, 1,000,000 prefixes | 255.40 |  32.13 |
 
-Where this package is faster or smaller:
+At 1 million requested prefixes, netipz used 11.7 bytes per merged IPv4
+range and 36.2 per IPv6 range. netipx used 48 bytes for both. On the
+IPv4 input, `ContainsPrefix` took 7.24 ns per query in netipz and
+3.59 ms in netipx.
 
-- `Contains` is faster at every set size that was measured, from 1 range
-  (4 times) to 1,000,000.
-- `ContainsRange`, `ContainsPrefix`, `OverlapsRange` and `OverlapsPrefix`
-  each cost about one lookup. netipx scans every range, which takes
-  milliseconds on a set of 1,000,000.
-- Union, intersection and subtraction of sets of 1,000,000 ranges are 7
-  to 18 times faster. A build is 2 to 2.7 times faster.
-- A set uses about 13 bytes per IPv4 range and 36 bytes per IPv6 range.
-  netipx uses 48 bytes for both.
+Small sets have different trade-offs. An empty set used 176 bytes in
+netipz and 24 in netipx. On sets of 10 and 1,000 ranges, `Ranges` took
+longer in netipz.
 
-Where it is not:
-
-- `Ranges` is up to 15% slower than netipx for IPv4 sets of 1,000 ranges
-  or fewer, and 30% to 45% slower for IPv6 sets of that size. The set
-  stores integers and must make each address. At 1,000,000 ranges it is
-  faster than netipx.
-- `ParseIPRange` is 2% to 3% slower.
-- A set has a fixed cost of 176 bytes, against 24 for netipx. A set of
-  fewer than about 6 IPv4 ranges or 12 IPv6 ranges uses more memory.
-- Most helper functions, such as the conversions from `net.IP`, take the
-  same time as in netipx. Both packages call the same standard library
-  functions.
-
-All numbers are from one x86-64 desktop CPU. No ARM CPU was measured.
-[bench/RESULTS.md](bench/RESULTS.md) has the full numbers and says how
-they were measured. It covers other input shapes, set sizes and query
-mixes, and it compares the package with
-[bart](https://github.com/gaissmai/bart).
+[bench/RESULTS.md](bench/RESULTS.md) covers build times, set operations
+and other inputs. It also compares netipz with
+[bart](https://github.com/gaissmai/bart) on an Internet routing table.
 
 To run the benchmarks:
 
@@ -161,9 +155,14 @@ where membership changes: the first address of each range and the first
 address after it. An address is in the set if an odd count of those points
 is at or below it.
 
-A table over the top bits of the address tells a lookup where to start in
-the array. The lookup then compares 4 entries. A part of the address
+A jump table uses the top bits of the address to find a starting point
+in the array. A lookup usually compares 4 entries. A part of the address
 space that holds many ranges gets a table of its own.
+
+For large IPv4 sets, a bitmap replaces the jump table if the boundaries
+are dense enough and all fall on /24s. Each bit marks a /24 where
+membership changes. For large, sparse IPv6 sets, `Contains` can rule out
+an empty /14 before it reads the jump table.
 
 Union, intersection and subtraction are each one pass over 2 arrays.
 

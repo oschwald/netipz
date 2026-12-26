@@ -335,6 +335,136 @@ func TestContainsJump6(t *testing.T) {
 	})
 }
 
+func TestJump4Pages(t *testing.T) {
+	// Leave the first two /16s empty, then put 255 boundaries in every
+	// other /16. The intervening /16s alternate between full and empty.
+	// The last range stays open.
+	b := make([]uint32, 1<<17+1)
+	for i := range b {
+		b[i] = uint32(i/255+1)<<17 | uint32(i%255)<<8
+	}
+	if NewJump4(b[:1<<17-2]).pages != nil {
+		t.Fatal("made pages for fewer than 131,072 boundaries")
+	}
+	j := NewJump4(b)
+	if j.pages == nil {
+		t.Fatal("no pages for a large set of /24s")
+	}
+	check := func(x uint32) {
+		r := Rank4(b, x)
+		if j.Contains(x) != (r&1 == 1) || j.Rank(x) != r {
+			t.Fatalf("wrong membership or rank for %#x, want rank %d", x, r)
+		}
+	}
+	check(0)
+	check(1 << 16)
+	for _, x := range b {
+		check(x - 1)
+		check(x)
+		check(x + 255)
+	}
+	check(max32)
+
+	// One unaligned boundary needs the normal jump table.
+	b = slices.Clone(b)
+	b[len(b)-1]++
+	j = NewJump4(b)
+	if j.pages != nil {
+		t.Fatal("made pages for an unaligned set")
+	}
+	check(b[len(b)-1] - 1)
+	check(b[len(b)-1])
+}
+
+func TestJump4PageLimit(t *testing.T) {
+	// Use every page index, including 65535.
+	b := make([]uint32, 8<<16)
+	for i := range b {
+		b[i] = uint32(i) << 13
+	}
+	j := NewJump4(b)
+	if j.pages == nil {
+		t.Fatal("no pages for eight boundaries per /16")
+	}
+	if j.Rank(max32) != len(b) || !j.Contains(b[len(b)-2]) {
+		t.Fatal("wrong membership or rank in the last /16")
+	}
+	// With half as many boundaries in the same space, use the jump table.
+	sparse := make([]uint32, len(b)/2)
+	for i := range sparse {
+		sparse[i] = b[2*i]
+	}
+	if NewJump4(sparse).pages != nil {
+		t.Fatal("made pages for a sparse set")
+	}
+	if n := testing.AllocsPerRun(3, func() { newPages4(sparse) }); n != 0 {
+		t.Errorf("newPages4 allocations for a sparse set = %v, want 0", n)
+	}
+}
+
+func TestJump6EmptyChildBucket(t *testing.T) {
+	// The boundary at zero gives the child table for Hi == 1 a starting
+	// rank of 1. Leave a gap before the last boundary in that table.
+	const n = 1 << 16
+	b := make([]U128, n+2)
+	for i := 1; i < n; i++ {
+		b[i] = U128{Hi: 1, Lo: uint64(i)}
+	}
+	b[n] = U128{Hi: 1, Lo: 4 * n}
+	b[n+1] = U128{Hi: 2}
+
+	j := NewJump6(b)
+	x := U128{Hi: 1, Lo: n}
+	if child := j.child(uint(j.index(x))); child == nil || !child.skipEmpty {
+		t.Fatal("expected a child table that skips empty buckets")
+	}
+	if got := j.Rank(x); got != n {
+		t.Errorf("Rank(%v) = %d, want %d", x, got, n)
+	}
+	if j.Contains(x) {
+		t.Errorf("Contains(%v) = true, want false", x)
+	}
+}
+
+func TestJump6Occupied(t *testing.T) {
+	b := make([]U128, 0, 1<<16+3)
+	for i := range 1 << 16 {
+		b = append(b, U128{Hi: 1 << 50, Lo: uint64(2 * i)})
+	}
+	// Keep all ranges closed so the size alone rules out the filter.
+	if NewJump6(b[:1<<14-2]).occupied != nil {
+		t.Fatal("made an occupancy table for fewer than 16,384 boundaries")
+	}
+	if NewJump6(b).skipEmpty {
+		t.Fatal("enabled the empty bucket check in a full table")
+	}
+	// Cross two /14 boundaries and leave the last range open.
+	b = append(b, U128{Hi: 2 << 50, Lo: 1}, U128{Hi: 4 << 50, Lo: 5}, U128{Hi: 0xfff0 << 48})
+	j := NewJump6(b)
+	if j.occupied == nil {
+		t.Fatal("no occupancy table for a sparse IPv6 set")
+	}
+	for h := range uint64(1 << 14) {
+		for _, lo := range []uint64{0, 1, 4, 5, math.MaxUint64} {
+			x := U128{Hi: h << 50, Lo: lo}
+			if got, want := j.Rank(x), Rank6(b, x); got != want {
+				t.Fatalf("Rank(%v) = %d, want %d", x, got, want)
+			}
+			if j.Contains(x) != Contains6(b, x) {
+				t.Fatalf("wrong membership for %v", x)
+			}
+		}
+	}
+	// An open range across most of the address space makes the filter useless.
+	dense := b[:len(b)-2]
+	if NewJump6(dense).occupied != nil {
+		t.Fatal("kept the occupancy table for a dense IPv6 set")
+	}
+	if n := testing.AllocsPerRun(3, func() { occupied6(dense) }); n != 0 {
+		t.Errorf("occupied6 allocations for a dense set = %v, want 0", n)
+	}
+}
+
 func TestKey6NoZone(t *testing.T) {
 	want := U128{Hi: 0x20010db800000000, Lo: 1}
 	if k, ok := Key6NoZone(netip.MustParseAddr("2001:db8::1")); !ok || k != want {

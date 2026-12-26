@@ -155,12 +155,77 @@ func TestQueriesOfLargeSetMatchNetipx(t *testing.T) {
 		}
 		r := netipz.IPRangeFrom(ip, to)
 		p := netip.PrefixFrom(ip, ip.BitLen()-rng.IntN(12)).Masked()
-		samef(t, got.Contains(ip), want.Contains(ip), "Contains(%v)", ip)
-		samef(t, got.ContainsRange(r), want.ContainsRange(refRange(r)), "ContainsRange(%v)", r)
-		samef(t, got.OverlapsRange(r), want.OverlapsRange(refRange(r)), "OverlapsRange(%v)", r)
-		samef(t, got.ContainsPrefix(p), want.ContainsPrefix(p), "ContainsPrefix(%v)", p)
-		samef(t, got.OverlapsPrefix(p), want.OverlapsPrefix(p), "OverlapsPrefix(%v)", p)
+		checkSetQueries(t, got, want, r, p)
 	}
+}
+
+func TestQueriesOfLargeAlignedAndSparseSetsMatchNetipx(t *testing.T) {
+	var ours netipz.IPSetBuilder
+	var ref netipx.IPSetBuilder
+	add := func(p netip.Prefix) {
+		ours.AddPrefix(p)
+		ref.AddPrefix(p)
+	}
+	// Alternate /24s give the bitmap 131,072 aligned boundaries.
+	for i := 0; i < 1<<17; i += 2 {
+		ip := netip.AddrFrom4([4]byte{byte(i >> 16), byte(i >> 8), byte(i), 0})
+		add(netip.PrefixFrom(ip, 24))
+	}
+	// Keep 65,536 IPv6 boundaries in one /14 to exercise both empty bucket checks.
+	for i := 0; i < 1<<16; i += 2 {
+		ip := netip.AddrFrom16([16]byte{0: 0x20, 1: 1, 14: byte(i >> 8), 15: byte(i)})
+		ours.Add(ip)
+		ref.Add(ip)
+	}
+	// Cover whole /16s and /14s between boundaries and both ends of each family.
+	for _, s := range []string{
+		"192.0.0.0/12", "255.255.255.0/24",
+		"::/128", "2008:1000::/32", "2400::/12", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128",
+	} {
+		add(netip.MustParsePrefix(s))
+	}
+	got, err := ours.IPSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := ref.IPSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, r := range want.Ranges() {
+		for _, ip := range []netip.Addr{r.From().Prev(), r.From(), r.To(), r.To().Next()} {
+			if ip.IsValid() && got.Contains(ip) != want.Contains(ip) {
+				t.Fatalf("Contains(%v) differs from netipx", ip)
+			}
+		}
+	}
+	// netipx scans ranges for these queries. Sample hits, gaps and partial overlaps.
+	for _, s := range []string{
+		"0.0.0.0/24", "0.0.63.0/24", "0.0.64.0/23", "1.255.254.0/24",
+		"2.0.0.0/8", "128.0.0.0/1", "192.8.0.0/16", "255.255.255.0/24",
+		"::/128", "2001::fffe/128", "2001::ffff/128", "2001::fffe/127",
+		"2004::/14", "2008:1000::/32", "2008:1000::/31", "2404::/14", "2400::/11", "ffff::/16",
+	} {
+		p := netip.MustParsePrefix(s)
+		checkSetQueries(t, got, want, netipz.RangeOfPrefix(p), p)
+	}
+}
+
+func checkSetQueries(
+	t *testing.T,
+	got *netipz.IPSet,
+	want *netipx.IPSet,
+	r netipz.IPRange,
+	p netip.Prefix,
+) {
+	t.Helper()
+	ip := r.From()
+	samef(t, got.Contains(ip), want.Contains(ip), "Contains(%v)", ip)
+	samef(t, got.ContainsRange(r), want.ContainsRange(refRange(r)), "ContainsRange(%v)", r)
+	samef(t, got.OverlapsRange(r), want.OverlapsRange(refRange(r)), "OverlapsRange(%v)", r)
+	samef(t, got.ContainsPrefix(p), want.ContainsPrefix(p), "ContainsPrefix(%v)", p)
+	samef(t, got.OverlapsPrefix(p), want.OverlapsPrefix(p), "OverlapsPrefix(%v)", p)
 }
 
 // Ranges converts IPv6 boundaries in chunks. This set has more ranges than
