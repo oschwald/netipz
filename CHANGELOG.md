@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+- `IPSet.Contains` can take less time and the set can use less memory
+  when most boundaries fall on IPv4 /24s or IPv6 /48s. A few finer
+  boundaries no longer disable the IPv4 bitmap for the whole set.
+  Exporting ranges can take longer on these sets.
+- `IPSetBuilder` sorts large, unordered IPv4 batches faster at the cost
+  of 8 temporary bytes per input range.
+
 ## 0.2.0 - 2026-12-26
 
 - `FromStdIPNet` no longer returns a wrong or invalid prefix with `ok` true
