@@ -365,12 +365,12 @@ func TestJump4Pages(t *testing.T) {
 	}
 	check(max32)
 
-	// One unaligned boundary needs the normal jump table.
+	// An unaligned boundary affects only its own /16.
 	b = slices.Clone(b)
 	b[len(b)-1]++
 	j = NewJump4(b)
-	if j.pages != nil {
-		t.Fatal("made pages for an unaligned set")
+	if j.pages == nil {
+		t.Fatal("one unaligned boundary disabled the bitmap")
 	}
 	check(b[len(b)-1] - 1)
 	check(b[len(b)-1])

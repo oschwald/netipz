@@ -24,24 +24,18 @@ const rangesChunk = 32
 // Ranges returns the set as a sorted list of ranges, IPv4 first. No two
 // ranges overlap or touch, so no shorter list exists.
 func (s *IPSet) Ranges() []IPRange {
-	b4, b6 := s.v4.Bounds(), s.v6.Bounds()
-	n4 := (len(b4) + 1) / 2
-	out := make([]IPRange, n4+(len(b6)+1)/2)
-
-	// Each address goes straight to its place in out. A range that is
-	// made first and then copied to out costs a store-forwarding stall.
-	for i := range len(b4) / 2 {
-		out[i].from = layout.Addr4(b4[2*i])
-		out[i].to = layout.Addr4(b4[2*i+1] - 1)
+	n4, b6 := s.v4.Len(), s.v6.Bounds()
+	out := make([]IPRange, (n4+1)/2+(len(b6)+1)/2)
+	s.v4.Blocks(func(pos int, base uint32, low []byte) {
+		fillRanges4(out[pos/2:], pos, base, low, 8)
+	}, func(pos int, keys []uint32) {
+		fillRanges4(out[pos/2:], pos, 0, keys, 0)
+	})
+	if n4&1 != 0 {
+		out[n4/2].to = layout.Addr4(math.MaxUint32)
 	}
-	// A boundary with no end boundary starts a range that ends at the
-	// highest address.
-	if len(b4)&1 == 1 {
-		out[n4-1].from = layout.Addr4(b4[len(b4)-1])
-		out[n4-1].to = layout.Addr4(math.MaxUint32)
-	}
+	out6 := out[(n4+1)/2:]
 
-	out6 := out[n4:]
 	if len(b6) > 1 {
 		// The buffer is outside the loop, so the stack gets its zeros
 		// once, and not at all for a set with no IPv6 range.
@@ -75,6 +69,23 @@ func (s *IPSet) Ranges() []IPRange {
 	return out
 }
 
+// A block that starts at an odd index closes the previous block's last range.
+// Write pairs directly to the result to avoid copying an IPRange per pair.
+func fillRanges4[K byte | uint32](dst []IPRange, pos int, base uint32, keys []K, shift uint) {
+	if pos&1 != 0 {
+		dst[0].to = layout.Addr4((base | uint32(keys[0])<<shift) - 1)
+		dst = dst[1:]
+		keys = keys[1:]
+	}
+	for i := range len(keys) / 2 {
+		dst[i].from = layout.Addr4(base | uint32(keys[2*i])<<shift)
+		dst[i].to = layout.Addr4((base | uint32(keys[2*i+1])<<shift) - 1)
+	}
+	if len(keys)&1 != 0 {
+		dst[len(keys)/2].from = layout.Addr4(base | uint32(keys[len(keys)-1])<<shift)
+	}
+}
+
 // Prefixes returns the set as a sorted list of prefixes, IPv4 first. No
 // shorter list of prefixes covers exactly the set.
 func (s *IPSet) Prefixes() []netip.Prefix {
@@ -93,7 +104,7 @@ func (s *IPSet) Prefixes() []netip.Prefix {
 
 // Equal reports whether s and o hold the same addresses.
 func (s *IPSet) Equal(o *IPSet) bool {
-	return slices.Equal(s.v4.Bounds(), o.v4.Bounds()) && slices.Equal(s.v6.Bounds(), o.v6.Bounds())
+	return s.v4.Equal(&o.v4) && slices.Equal(s.v6.Bounds(), o.v6.Bounds())
 }
 
 // Contains reports whether ip is in s. The set holds no zones, so an address

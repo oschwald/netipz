@@ -179,7 +179,7 @@ func TestQueriesOfLargeAlignedAndSparseSetsMatchNetipx(t *testing.T) {
 	}
 	// Cover whole /16s and /14s between boundaries and both ends of each family.
 	for _, s := range []string{
-		"192.0.0.0/12", "255.255.255.0/24",
+		"10.0.0.1/32", "10.1.255.255/32", "192.0.0.0/12", "255.255.255.0/24",
 		"::/128", "2008:1000::/32", "2400::/12", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128",
 	} {
 		add(netip.MustParsePrefix(s))
@@ -193,6 +193,9 @@ func TestQueriesOfLargeAlignedAndSparseSetsMatchNetipx(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if !sameRanges(got.Ranges(), want.Ranges()) {
+		t.Fatal("large set ranges differ from netipx")
+	}
 	for _, r := range want.Ranges() {
 		for _, ip := range []netip.Addr{r.From().Prev(), r.From(), r.To(), r.To().Next()} {
 			if ip.IsValid() && got.Contains(ip) != want.Contains(ip) {
@@ -203,7 +206,7 @@ func TestQueriesOfLargeAlignedAndSparseSetsMatchNetipx(t *testing.T) {
 	// netipx scans ranges for these queries. Sample hits, gaps and partial overlaps.
 	for _, s := range []string{
 		"0.0.0.0/24", "0.0.63.0/24", "0.0.64.0/23", "1.255.254.0/24",
-		"2.0.0.0/8", "128.0.0.0/1", "192.8.0.0/16", "255.255.255.0/24",
+		"2.0.0.0/8", "10.0.0.1/32", "10.1.255.254/31", "128.0.0.0/1", "192.8.0.0/16", "255.255.255.0/24",
 		"::/128", "2001::fffe/128", "2001::ffff/128", "2001::fffe/127",
 		"2004::/14", "2008:1000::/32", "2008:1000::/31", "2404::/14", "2400::/11", "ffff::/16",
 	} {
