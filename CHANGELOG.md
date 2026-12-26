@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.2.0 - 2026-12-26
 
 - `FromStdIPNet` no longer returns a wrong or invalid prefix with `ok` true
   if the mask does not have the length of the address. It now converts a
