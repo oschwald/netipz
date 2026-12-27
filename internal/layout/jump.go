@@ -515,6 +515,9 @@ func (j *Jump6) Contains(x U128) bool {
 // span starts at from and ends at to.
 // from must not be above to.
 func (j *Jump6) ContainsSpan(from, to U128) bool {
+	if j.bitmap != nil && j.bitmap.uniform48(from, to) {
+		return j.Contains(from)
+	}
 	r := j.Rank(from)
 	if j.bitmap != nil {
 		return r&1 == 1 && j.Rank(to) == r
@@ -526,6 +529,9 @@ func (j *Jump6) ContainsSpan(from, to U128) bool {
 // starts at from and ends at to.
 // from must not be above to.
 func (j *Jump6) OverlapsSpan(from, to U128) bool {
+	if j.bitmap != nil && j.bitmap.uniform48(from, to) {
+		return j.Contains(from)
+	}
 	r := j.Rank(from)
 	if j.bitmap != nil {
 		return r&1 == 1 || j.Rank(to) > r

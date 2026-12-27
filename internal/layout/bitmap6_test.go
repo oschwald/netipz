@@ -151,6 +151,13 @@ func TestJump6MixedRoutes(t *testing.T) {
 		if j.Rank(x) != i+1 || j.Contains(x) != (i%2 == 0) {
 			t.Fatalf("wrong rank or membership at %v", x)
 		}
+		// Only the /48s with internal routes can change membership before y.
+		y := U128{Hi: x.Hi | 0xffff, Lo: ^uint64(0)}
+		end := Rank6(b, y)
+		if j.ContainsSpan(x, y) != (i%2 == 0 && end == i+1) ||
+			j.OverlapsSpan(x, y) != (i%2 == 0 || end > i+1) {
+			t.Fatalf("wrong span result from %v through %v", x, y)
+		}
 	}
 	for _, i := range []int{100, len(b) - 3} {
 		changed := slices.Clone(b)

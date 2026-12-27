@@ -328,3 +328,9 @@ func (t *bitmap6) rank(x U128) int {
 	}
 	return r
 }
+
+// Within one /48, only fine keys can change membership.
+func (t *bitmap6) uniform48(from, to U128) bool {
+	return from.Hi>>16 == to.Hi>>16 &&
+		(len(t.fine) == 0 || to.Hi < t.fine[0].Hi || from.Hi > t.fine[len(t.fine)-1].Hi)
+}
