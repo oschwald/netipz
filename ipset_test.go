@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/oschwald/netipz/internal/layout"
 )
 
 func TestBuilderOrder(t *testing.T) {
@@ -587,6 +589,49 @@ func TestRemoveFreePrefixUntilNotOK(t *testing.T) {
 		t.Errorf("got %v from a set with no /64", p)
 	}
 	wantPrefixes(t, s, "10.0.0.0/24")
+}
+
+// Ranges has a separate path for the /16s of an IPv4 bitmap.
+func TestRangesOfLargeIPv4Set(t *testing.T) {
+	var b []uint32
+	for h := range uint32(1401) {
+		// Each /16 has an odd count of boundaries, so every second /16
+		// starts by closing a range. Half of those ranges end at a /16.
+		first := uint32(1)
+		if h%4 == 1 {
+			first = 0
+		}
+		for i := range uint32(101) {
+			b = append(b, (256+h)<<16|(first+2*i)<<8)
+		}
+	}
+	// One boundary inside a /24 puts its /16 on the path for full keys.
+	b[101*300+50]++
+
+	s := newIPSet(b, nil)
+	s.v4.Blocks(func(_ int, _ uint32, low []byte) {
+		if len(low) != 101 {
+			t.Fatalf("got a block of %d boundaries, want 101", len(low))
+		}
+	}, func(_ int, keys []uint32) {
+		if len(keys) != 101 {
+			t.Fatalf("got %d full keys, want 101", len(keys))
+		}
+	})
+	got := s.Ranges()
+	if len(got) != (len(b)+1)/2 {
+		t.Fatalf("got %d ranges, want %d", len(got), (len(b)+1)/2)
+	}
+	last := netip.MustParseAddr("255.255.255.255")
+	for i, r := range got {
+		to := last
+		if 2*i+1 < len(b) {
+			to = layout.Addr4(b[2*i+1]).Prev()
+		}
+		if want := IPRangeFrom(layout.Addr4(b[2*i]), to); r != want {
+			t.Fatalf("range %d is %v, want %v", i, r, want)
+		}
+	}
 }
 
 // Ranges converts IPv6 boundaries in chunks. This set has more ranges than

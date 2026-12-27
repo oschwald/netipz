@@ -26,9 +26,9 @@ func (s *IPSet) Ranges() []IPRange {
 	n4, n6 := s.v4.Len(), s.v6.Len()
 	out := make([]IPRange, (n4+1)/2+(n6+1)/2)
 	s.v4.Blocks(func(pos int, base uint32, low []byte) {
-		fillRanges4(out[pos/2:], pos, base, low, 8)
+		fillAligned4(out[pos/2:], pos, base, low)
 	}, func(pos int, keys []uint32) {
-		fillRanges4(out[pos/2:], pos, 0, keys, 0)
+		fillRanges4(out[pos/2:], pos, keys)
 	})
 	if n4&1 != 0 {
 		out[n4/2].to = layout.Addr4(math.MaxUint32)
@@ -46,19 +46,37 @@ func (s *IPSet) Ranges() []IPRange {
 }
 
 // A block that starts at an odd index closes the previous block's last range.
-// Write pairs directly to the result to avoid copying an IPRange per pair.
-func fillRanges4[K byte | uint32](dst []IPRange, pos int, base uint32, keys []K, shift uint) {
+// Assign both endpoints together so Go can combine their write barriers.
+func fillRanges4(dst []IPRange, pos int, keys []uint32) {
 	if pos&1 != 0 {
-		dst[0].to = layout.Addr4((base | uint32(keys[0])<<shift) - 1)
+		dst[0].to = layout.Addr4(keys[0] - 1)
 		dst = dst[1:]
 		keys = keys[1:]
 	}
 	for i := range len(keys) / 2 {
-		dst[i].from = layout.Addr4(base | uint32(keys[2*i])<<shift)
-		dst[i].to = layout.Addr4((base | uint32(keys[2*i+1])<<shift) - 1)
+		dst[i].from, dst[i].to = layout.Addr4(keys[2*i]), layout.Addr4(keys[2*i+1]-1)
 	}
 	if len(keys)&1 != 0 {
-		dst[len(keys)/2].from = layout.Addr4(base | uint32(keys[len(keys)-1])<<shift)
+		dst[len(keys)/2].from = layout.Addr4(keys[len(keys)-1])
+	}
+}
+
+// Within a /16, build /24 endpoints directly from the third octet.
+func fillAligned4(dst []IPRange, pos int, base uint32, low []byte) {
+	if pos&1 != 0 {
+		// The range can end in an earlier /16.
+		dst[0].to = layout.Addr4((base | uint32(low[0])<<8) - 1)
+		dst = dst[1:]
+		low = low[1:]
+	}
+	a, b := byte(base>>24), byte(base>>16)
+	for i := range len(low) / 2 {
+		// The second offset is above the first, so it is never zero.
+		dst[i].from, dst[i].to = netip.AddrFrom4([4]byte{a, b, low[2*i], 0}),
+			netip.AddrFrom4([4]byte{a, b, low[2*i+1] - 1, 255})
+	}
+	if len(low)&1 != 0 {
+		dst[len(low)/2].from = netip.AddrFrom4([4]byte{a, b, low[len(low)-1], 0})
 	}
 }
 
