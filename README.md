@@ -58,9 +58,9 @@ that still uses netipx, make a new one from `From` and `To`.
 ## Performance
 
 In [benchmarks](bench/RESULTS.md) that requested 1 million ranges,
-netipx took 6.5 to 79 times as long as netipz for batches of independent
+netipx took 7.5 to 73 times as long as netipz for batches of independent
 random lookups. Most queries missed. When each lookup depended on the
-previous result, netipx took 2.3 times as long on IPv6 and 18 times as
+previous result, netipx took 4.6 times as long on IPv6 and 18 times as
 long on IPv4.
 
 The largest gain came from the IPv4 test with 1 million requested
@@ -70,8 +70,8 @@ netipz uses the regular jump table.
 
 On the [Internet routing table](bench/RESULTS.md#adding-internal-routes),
 adding 10,000 internal routes per family kept both bitmaps. Cold public
-hits took 3.20 ns for IPv4 and 11.26 ns for IPv6. Internal hits took
-6.11 ns and 10.40 ns, respectively.
+hits took 3.31 ns for IPv4 and 11.21 ns for IPv6. Internal hits took
+6.19 ns and 10.44 ns, respectively.
 
 The table shows median ns per `Contains` call in 3 runs on an Intel
 Core Ultra 7 265K. Each lookup uses a new random address. The generator
@@ -79,10 +79,10 @@ uses prefix lengths like those in a routing table.
 
 | Requested input          | netipx | netipz |
 | ------------------------ | -----: | -----: |
-| IPv4, 100,000 prefixes   | 115.50 |   4.92 |
-| IPv4, 1,000,000 prefixes | 257.80 |   3.26 |
-| IPv6, 100,000 prefixes   | 112.50 |  10.15 |
-| IPv6, 1,000,000 prefixes | 286.50 |  39.86 |
+| IPv4, 100,000 prefixes   | 111.70 |   4.81 |
+| IPv4, 1,000,000 prefixes | 236.50 |   3.23 |
+| IPv6, 100,000 prefixes   | 109.60 |  10.07 |
+| IPv6, 1,000,000 prefixes | 247.10 |  32.59 |
 
 At 1 million requested prefixes, netipz used 4.9 bytes per merged IPv4
 range and 36.2 per IPv6 range. netipx used 48 bytes for both. On the
