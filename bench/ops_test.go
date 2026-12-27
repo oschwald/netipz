@@ -375,7 +375,7 @@ func benchLatency(b *testing.B, fam gen.Family, n int) {
 	if bt == nil {
 		b.Fatalf("the %d ranges need more than %d prefixes", len(ranges), maxPrefixes)
 	}
-	frozen := bt.AggregatePersist().Freeze()
+	frozen := bt.Freeze()
 	for _, ip := range q {
 		want := ns.Contains(ip)
 		if os.Contains(ip) != want || bt.Contains(ip) != want || frozen.Contains(ip) != want {
