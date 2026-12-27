@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.3.0 - 2026-12-27
 
 - `IPSet.Contains` can take less time and the set can use less memory
   on large routing tables where most boundaries fall on IPv4 /24s or
