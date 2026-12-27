@@ -90,8 +90,9 @@ IPv4 input, `ContainsPrefix` took 6.15 ns per query in netipz and
 4.27 ms in netipx.
 
 Small sets have different trade-offs. An empty set used 176 bytes in
-netipz and 24 in netipx. With 10 and 1,000 ranges, netipx returned
-`Ranges` faster for both address families.
+netipz and 24 in netipx. With 10 ranges, netipx returned `Ranges`
+faster for both address families. At 1,000 ranges, netipx was faster
+for IPv6. The IPv4 results varied between runs.
 
 [bench/RESULTS.md](bench/RESULTS.md) covers build times, set operations
 and other inputs. It also compares netipz with

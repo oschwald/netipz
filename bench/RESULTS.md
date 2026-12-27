@@ -12,8 +12,8 @@ netipx, `bart.Lite` and `bart.LiteFrozen` on generated IPv4 and IPv6 ranges.
   the least time per merged range. It used the least memory in 3 of
   those tests. LiteFrozen used less for clustered IPv4 ranges.
 - An empty set retained 24 bytes in netipx and 176 in netipz. With 10
-  and 1,000 ranges, netipx returned `Ranges` faster for both address
-  families.
+  ranges, netipx returned `Ranges` faster for both address families.
+  At 1,000 ranges, netipx was faster for IPv6. The IPv4 results varied.
 
 ## Test setup
 
@@ -136,10 +136,11 @@ a jump table for that family instead.
 
 ### Exporting ranges
 
-On the full table, `IPSet.Ranges` took 2.03 ms to return 141,576
+On the full table, `IPSet.Ranges` took 1.67 ms to return 141,576
 ranges. It made one allocation of 6,799,360 bytes for the result.
-The median covers 7 runs of 500 ms. netipz converts the compact keys
-directly into ranges. `Prefixes` and builder operations that read a set
+The median covers 7 runs of 500 ms. For /24-aligned IPv4 blocks,
+netipz builds both endpoints from the /16 prefix and the third
+octet of each boundary. `Prefixes` and builder operations that read a set
 can still allocate temporary boundary arrays. When both sets use a
 bitmap for the same family, `Overlaps` can expand the smaller index.
 
@@ -342,10 +343,10 @@ builder, the timer stops while the benchmark clones it.
 | `Overlaps` on disjoint sets, per range              | 1,000 | 11,401.00 ns |  17.01 ns |
 | `ContainsPrefix`, per query                         |    1M |      4.27 ms |   6.15 ns |
 | `OverlapsPrefix`, per query                         |    1M |      7.75 ms |   5.22 ns |
-| `Ranges`, IPv4, per range                           | 1,000 |      6.66 ns |   9.94 ns |
-| `Ranges`, IPv4, per range                           |    1M |     13.20 ns |   8.47 ns |
-| `Ranges`, IPv6, per range                           | 1,000 |      7.36 ns |   9.96 ns |
-| `Ranges`, IPv6, per range                           |    1M |     13.18 ns |   9.26 ns |
+| `Ranges`, IPv4, per range                           | 1,000 |      7.68 ns |   6.96 ns |
+| `Ranges`, IPv4, per range                           |    1M |     13.48 ns |   6.67 ns |
+| `Ranges`, IPv6, per range                           | 1,000 |      8.02 ns |   9.44 ns |
+| `Ranges`, IPv6, per range                           |    1M |     13.38 ns |   9.23 ns |
 | `Prefixes`, IPv4, per range                         |    1M |     59.25 ns |  19.71 ns |
 | `Prefixes`, IPv6, per range                         |    1M |     62.43 ns |  25.40 ns |
 
@@ -384,10 +385,12 @@ needs many. The `ContainsRange` queries hit in sets of 1,000 ranges.
 
 `BenchmarkAPI` and `BenchmarkOps` use the same BGP ranges and seed.
 The first reports time per call and the second reports time per
-stored range. Both measured lower medians for netipx on IPv4 and IPv6.
+stored range. We timed `Ranges` separately on one pair of cores.
 
-We repeated the tests on the same pair of cores for 7 runs of
-300 ms each. The order stayed the same.
+Over 3 runs of 100 ms, netipx was faster on IPv6 in both tests.
+For IPv4, netipx was faster in `BenchmarkAPI` and netipz was faster
+in `BenchmarkOps`. Over 7 runs of 300 ms, netipx was faster in all
+4 cases.
 
 ### Nested jump tables
 
@@ -460,13 +463,18 @@ build="^BenchmarkBuild$/^shape=(BGP|Clustered)$/./^n=1000000$/$impl"
 run_netipz_benchmark 0-1 "$build|^BenchmarkBuild$/^shape=Clustered$/^fam=V6$/^n=1000$/$impl"
 ```
 
-To repeat the separate `Ranges` comparison, use the same test binary
-and environment after the other benchmarks finish.
+To repeat the separate `Ranges` measurements, use the same test binary
+and environment. The first command gives the numbers in the table.
 
 ```sh
+api_ranges='^BenchmarkAPI$/^impl=(netipx|netipz)$/^fam=V[46]$/^n=(10|1000)$/^IPSet[.]Ranges$'
+ops_ranges='^BenchmarkOps$/^fam=V[46]$/^n=(1000|1000000)$/^impl=(netipx|public)$/^op=Ranges$'
+taskset -c 0-1 /tmp/netipz-bench.test -test.run '^$' \
+    -test.bench "$api_ranges|$ops_ranges" -test.count=3 -test.benchtime=100ms -test.benchmem
+
 api_ranges='^BenchmarkAPI$/^impl=(netipx|netipz)$/^fam=V[46]$/^n=1000$/^IPSet[.]Ranges$'
 ops_ranges='^BenchmarkOps$/^fam=V[46]$/^n=1000$/^impl=(netipx|public)$/^op=Ranges$'
-taskset -c 4-5 /tmp/netipz-bench.test -test.run '^$' \
+taskset -c 0-1 /tmp/netipz-bench.test -test.run '^$' \
     -test.bench "$api_ranges|$ops_ranges" -test.count=7 -test.benchtime=300ms -test.benchmem
 ```
 

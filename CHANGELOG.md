@@ -4,8 +4,12 @@
 
 - `IPSet.Contains` can stay fast on Internet routing tables with
   thousands of internal routes. The IPv4 and IPv6 bitmaps now handle
-  more fine-grained routes. Lookups on internal IPv6 routes and
-  exporting all ranges with `IPSet.Ranges` can take longer.
+  more fine-grained routes. Lookups on internal IPv6 routes can
+  take slightly longer.
+- `IPSet.Ranges` builds IPv4 endpoints directly from bitmap offsets.
+  On the table with 10,000 added routes per family, exporting all
+  ranges took less time than in v0.3.0 on Go 1.27.5. It still took
+  longer on Go 1.26.4.
 
 ## 0.3.0 - 2026-12-27
 
