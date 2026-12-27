@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+- `IPSet.Contains` can stay fast on Internet routing tables with
+  thousands of internal routes. The IPv4 and IPv6 bitmaps now handle
+  more fine-grained routes. Lookups on internal IPv6 routes can take
+  slightly longer.
+
 ## 0.3.0 - 2026-12-27
 
 - `IPSet.Contains` can take less time and the set can use less memory

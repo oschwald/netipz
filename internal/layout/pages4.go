@@ -5,13 +5,14 @@ import "math/bits"
 // Each /16 selects a page of 256 membership bits, one per /24.
 // Indexes past the last page select /16s that need exact boundaries.
 type pages4 struct {
-	pages      [][4]uint64
-	starts     []uint32 // rank before each page
-	prefixes   []uint16 // /16s with boundaries, in order
-	low        []byte   // third octet at each boundary, unused in exceptional /16s
-	exceptions []exception4
-	special    []uint32 // full boundaries for exceptional /16s
-	index      [1 << 16]uint16
+	specialIndex *Jump4
+	pages        [][4]uint64
+	starts       []uint32 // rank before each page
+	prefixes     []uint16 // /16s with boundaries, in order
+	low          []byte   // third octet at each boundary, unused in exceptional /16s
+	exceptions   []exception4
+	special      []uint32 // full boundaries for exceptional /16s
+	index        [1 << 16]uint16
 }
 
 type exception4 struct {
@@ -21,6 +22,7 @@ type exception4 struct {
 
 // newPages4 returns nil if a jump table is a better fit.
 func newPages4(b []uint32) *pages4 {
+	// The /16 index alone costs 128 KiB.
 	if len(b) < 1<<17 {
 		return nil
 	}
@@ -40,10 +42,10 @@ func newPages4(b []uint32) *pages4 {
 		}
 		if low&255 != 0 {
 			extra++
-			// One fine boundary moves every lookup in this /16 to
-			// the exact search. Bound the cost of storing all its keys.
+			// One fine boundary puts this whole /16 in special.
+			// Limit its full keys to half a byte per input boundary.
 			exact += i - start
-			if exact > len(b)/16 {
+			if exact > len(b)/8 {
 				return nil
 			}
 		}
@@ -51,8 +53,7 @@ func newPages4(b []uint32) *pages4 {
 	if prev < 1<<16-1 {
 		n++
 	}
-	// The 128 KiB index needs a large set. Count only the pages
-	// that store membership bits. Exceptions have no bitmap.
+	// Require eight boundaries per bitmap page on average.
 	if n-extra > len(b)/8 {
 		return nil
 	}
@@ -65,6 +66,12 @@ func newPages4(b []uint32) *pages4 {
 		special:    make([]uint32, 0, exact),
 	}
 	p.init(b)
+	// Index the full keys together if the average /16 would need
+	// a child table. Use init to avoid building another bitmap.
+	if exact > maxBucket*extra {
+		p.specialIndex = new(Jump4)
+		p.specialIndex.init(p.special, 1)
+	}
 	return p
 }
 
@@ -144,6 +151,10 @@ func (p *pages4) start(h uint16) int {
 
 func (p *pages4) exception(i int, x uint32) int {
 	ex := p.exceptions[i-len(p.pages)]
+	if p.specialIndex != nil {
+		// The index counts earlier exceptions. Add only the aligned keys.
+		return int(ex.base-ex.lo) + p.specialIndex.Rank(x)
+	}
 	return int(ex.base) + Rank4(p.special[ex.lo:ex.hi], x)
 }
 

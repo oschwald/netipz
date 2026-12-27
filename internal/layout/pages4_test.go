@@ -120,3 +120,31 @@ func TestJump4ExceptionBudget(t *testing.T) {
 		t.Fatal("built a bitmap with no aligned blocks")
 	}
 }
+
+func TestJump4IndexedExceptions(t *testing.T) {
+	// One fine boundary in every eighth /16 puts exactly one eighth
+	// of the keys in the shared jump table.
+	b := make([]uint32, 1<<17)
+	for i := range b {
+		b[i] = uint32(i) << 10
+		if i%(8*64) == 0 {
+			b[i]++
+		}
+	}
+	j := NewJump4(b)
+	if j.pages == nil || j.pages.specialIndex == nil {
+		t.Fatal("missing bitmap or index for the exceptional /16s")
+	}
+	if !slices.Equal(j.Bounds(), b) {
+		t.Fatal("mixed routes changed during export")
+	}
+	for i, x := range b {
+		if j.Rank(x-1) != i || j.Rank(x) != i+1 || j.Contains(x) != (i%2 == 0) {
+			t.Fatalf("wrong rank or membership at %#x", x)
+		}
+	}
+	b[64]++
+	if NewJump4(b).pages != nil {
+		t.Fatal("built a bitmap over the limit for exact keys")
+	}
+}

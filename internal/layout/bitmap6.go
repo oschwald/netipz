@@ -1,6 +1,9 @@
 package layout
 
-import "math/bits"
+import (
+	"math/bits"
+	"slices"
+)
 
 // bitmap6 indexes sets whose boundaries mostly fall on /48s. The first
 // two tables select a /24. Each page holds membership at the start of
@@ -16,10 +19,10 @@ type bitmap6 struct {
 
 	// For rank and iteration, store bits 16 through 47 of each aligned
 	// boundary, grouped by /16. Keep the other boundaries in full.
-	starts []uint32
-	keys   []uint32
-	fine   []U128
-	first  uint64
+	prefixes []uint16 // populated /16s in row order, including rows with only fine keys
+	starts   []uint32 // first aligned key in each row, then len(keys)
+	keys     []uint32
+	fine     []U128
 
 	// In both tables, 0 means empty and 1 means full. The other entries
 	// index a row in index24 or a page in pages32.
@@ -46,7 +49,6 @@ const (
 type sizes6 struct {
 	rows, pages, leaves, small, mid, last int
 	fine, exact                           int
-	first16, last16                       uint64
 }
 
 func newBitmap6(b []U128) *bitmap6 {
@@ -60,35 +62,24 @@ func newBitmap6(b []U128) *bitmap6 {
 		return nil
 	}
 	t := &bitmap6{
-		index24: make([]uint16, size.rows*256),
-		pages32: make([]page6, 2, size.pages+2),
-		leaves:  make([]uint32, 0, size.leaves),
-		small:   make([][4]uint16, 0, size.small),
-		pages40: make([]page6, 0, size.mid),
-		pages48: make([][4]uint64, 0, size.last),
-		first:   size.first16,
-		starts:  make([]uint32, size.last16-size.first16+2),
-		keys:    make([]uint32, 0, len(b)-size.fine),
-		fine:    make([]U128, 0, size.fine),
+		index24:  make([]uint16, size.rows*256),
+		pages32:  make([]page6, 2, size.pages+2),
+		leaves:   make([]uint32, 0, size.leaves),
+		small:    make([][4]uint16, 0, size.small),
+		pages40:  make([]page6, 0, size.mid),
+		pages48:  make([][4]uint64, 0, size.last),
+		prefixes: make([]uint16, size.rows),
+		starts:   make([]uint32, size.rows+1),
+		keys:     make([]uint32, 0, len(b)-size.fine),
+		fine:     make([]U128, 0, size.fine),
 	}
-	for _, x := range b {
-		if aligned48(x) {
-			t.starts[(x.Hi>>48)-t.first+1]++
-			t.keys = append(t.keys, uint32(x.Hi>>16))
-		} else {
-			t.fine = append(t.fine, x)
-		}
-	}
-	for i := 1; i < len(t.starts); i++ {
-		t.starts[i] += t.starts[i-1]
-	}
+	t.init(b)
 	// Index large groups of finer routes. init builds only a jump table,
 	// so the extra keys cannot trigger another bitmap.
 	if len(t.fine) >= 256 {
 		t.fineIndex = new(Jump6)
 		t.fineIndex.init(t.fine, 1)
 	}
-	t.init(b)
 	return t
 }
 
@@ -96,21 +87,16 @@ func newBitmap6(b []U128) *bitmap6 {
 // large bitmap only to discard it for a sparse or unaligned set.
 func measure6(b []U128) (sizes6, bool) {
 	var s sizes6
-	for i, x := range b {
+	// At most a quarter of the keys can use full addresses. The byte
+	// budget below also accounts for the index over these keys.
+	for _, x := range b {
 		if !aligned48(x) {
 			s.fine++
-			if s.fine > len(b)/32 {
+			if s.fine > len(b)/4 {
 				return sizes6{}, false
 			}
-			continue
 		}
-		if i == s.fine {
-			s.first16 = x.Hi >> 48
-		}
-		s.last16 = x.Hi >> 48
 	}
-	// A distant /16 widens the offset table. Charge for the actual width.
-	startBytes := 4 * int(s.last16-s.first16+2)
 	for i := 0; i < len(b); {
 		x := b[i]
 		if i == 0 || b[i-1].Hi>>48 != x.Hi>>48 {
@@ -141,6 +127,8 @@ func measure6(b []U128) (sizes6, bool) {
 	// Budget 13 bytes per boundary for the bitmap tables. Each fine
 	// key also needs 12 extra bytes and up to three levels of offsets.
 	bytes := 1<<17 + s.rows*512 + (s.pages+2+s.mid)*72 + s.leaves*4 + s.small*8 + s.last*32
+	// Each populated /16 needs a prefix and an offset. Gaps cost nothing.
+	startBytes := 6*s.rows + 4
 	return s, bytes+startBytes+s.fine*(12+4*maxDepth) <= len(b)*13
 }
 
@@ -191,6 +179,8 @@ func (t *bitmap6) init(b []U128) {
 			continue
 		}
 		t.index16[h] = uint16(row + 2)
+		t.prefixes[row] = uint16(h)
+		start := pos
 		slots := t.index24[row<<8 : row<<8+256]
 		row++
 		for i := range slots {
@@ -203,6 +193,14 @@ func (t *bitmap6) init(b []U128) {
 			t.pages32 = append(t.pages32, t.page(b[pos:end], pos, 32))
 			pos = end
 		}
+		for _, x := range b[start:pos] {
+			if aligned48(x) {
+				t.keys = append(t.keys, uint32(x.Hi>>16))
+			} else {
+				t.fine = append(t.fine, x)
+			}
+		}
+		t.starts[row] = uint32(len(t.keys))
 	}
 }
 
@@ -310,16 +308,17 @@ func (p *page6) child(word uint8, mask uint64) int {
 
 // rank adds the ranks in two disjoint sorted lists.
 func (t *bitmap6) rank(x U128) int {
-	h := x.Hi >> 48
-	r := 0
-	if h >= t.first {
-		i := h - t.first
-		if i >= uint64(len(t.starts)-1) {
-			r = len(t.keys)
-		} else {
-			lo, hi := t.starts[i], t.starts[i+1]
-			r = int(lo) + Rank4(t.keys[lo:hi], uint32(x.Hi>>16))
-		}
+	h := uint16(x.Hi >> 48)
+	row := int(t.index16[h]) - 2
+	var r int
+	if row < 0 {
+		// An empty or full /16 has no row. Its rank is the rank
+		// before the next populated /16, or the total at the end.
+		i, _ := slices.BinarySearch(t.prefixes, h)
+		r = int(t.starts[i])
+	} else {
+		lo, hi := t.starts[row], t.starts[row+1]
+		r = int(lo) + Rank4(t.keys[lo:hi], uint32(x.Hi>>16))
 	}
 	if t.fineIndex != nil {
 		return r + t.fineIndex.Rank(x)

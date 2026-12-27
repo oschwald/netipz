@@ -104,13 +104,13 @@ func TestJump6BitmapLimits(t *testing.T) {
 	if NewJump6(b[:len(b)-1]).bitmap != nil {
 		t.Fatal("built an IPv6 bitmap below the minimum size")
 	}
-	for i := range len(b) / 32 {
+	for i := range len(b) / 4 {
 		b[i].Lo = 1
 	}
 	if NewJump6(b).bitmap == nil {
 		t.Fatal("discarded a dense bitmap at the limit for fine boundaries")
 	}
-	b[len(b)/32].Lo = 1
+	b[len(b)/4].Lo = 1
 	if NewJump6(b).bitmap != nil {
 		t.Fatal("built a bitmap with too many fine boundaries")
 	}
@@ -124,7 +124,7 @@ func TestJump6BitmapLimits(t *testing.T) {
 }
 
 func TestJump6MixedRoutes(t *testing.T) {
-	// A distant /8 widens the offset table. The /64s share one /32.
+	// The /8 and 10,000 disjoint /64s are far from the first two /32s.
 	var b []U128
 	for i := range 1 << 16 {
 		b = append(b, U128{Hi: 0x2001000000000000 | uint64(i)<<17})
@@ -133,12 +133,16 @@ func TestJump6MixedRoutes(t *testing.T) {
 	if NewJump6(b).bitmap == nil {
 		t.Fatal("one distant prefix disabled the bitmap")
 	}
-	for i := range 2000 {
-		b = append(b, U128{Hi: 0xfe80000100000001 + uint64(i)})
+	for i := range 10_000 {
+		k := uint64(0xfe80000100000001) + uint64(i)*3
+		b = append(b, U128{Hi: k}, U128{Hi: k + 1})
 	}
 	j := NewJump6(b)
 	if j.bitmap == nil || j.bitmap.fineIndex == nil {
 		t.Fatal("missing bitmap or index for the /64s")
+	}
+	if len(j.bitmap.starts) != 5 {
+		t.Fatal("expected one offset per populated /16 and one end offset")
 	}
 	if !slices.Equal(j.Bounds(), b) {
 		t.Fatal("mixed routes changed during export")
@@ -165,6 +169,36 @@ func TestJump6MixedRoutes(t *testing.T) {
 	packed[1].Lo = 1
 	if NewJump6(packed).bitmap != nil {
 		t.Fatal("used the bitmap when every lookup in the /32 needs rank")
+	}
+}
+
+func TestJump6SparseRows(t *testing.T) {
+	// The leading and trailing rows have only fine keys. The first gap
+	// is full and the last gap is empty.
+	b := []U128{{Hi: 1 << 48, Lo: 1}}
+	for i := range 1<<15 + 1 {
+		b = append(b, U128{Hi: 0x2001<<48 | uint64(i)<<16})
+	}
+	b = append(b, U128{Hi: 0xfd00 << 48, Lo: 1})
+	j := NewJump6(b)
+	if j.bitmap == nil || !slices.Equal(j.Bounds(), b) {
+		t.Fatal("failed to reconstruct sparse IPv6 rows")
+	}
+	for _, h := range []uint64{0, 1, 2, 0x2000, 0x2001, 0x2002, 0xfcff, 0xfd00, 0xffff} {
+		for _, low := range []uint64{0, 1, 2} {
+			x := U128{Hi: h << 48, Lo: low}
+			if j.Rank(x) != Rank6(b, x) || j.Contains(x) != Contains6(b, x) {
+				t.Fatalf("wrong rank or membership at %v", x)
+			}
+		}
+	}
+	// Moving a row changes the set even if every offset stays the same.
+	moved := slices.Clone(b)
+	for i := 1; i < len(moved)-1; i++ {
+		moved[i].Hi += 1 << 48
+	}
+	if j.Equal(NewJump6(moved)) {
+		t.Fatal("ignored a different /16 with identical offsets")
 	}
 }
 
