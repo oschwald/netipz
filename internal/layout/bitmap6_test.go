@@ -224,3 +224,66 @@ func TestJump6PageLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestJump6ExactAlignedKeys(t *testing.T) {
+	const (
+		site    = uint64(0xfd12345680000000) // the /48 of the hosts
+		aligned = 100
+	)
+	// Put aligned boundaries of the same /32 below, around, and above the
+	// hosts. The first case has none.
+	for _, tt := range []struct {
+		name string
+		base uint64
+		n    int
+	}{
+		{"none", 0, 0},
+		{"below", site - 0x1000<<16, aligned},
+		{"odd count below", site - 0x1000<<16, aligned + 1},
+		{"around", site - aligned<<16, aligned},
+		{"above", site + 0x1000<<16, aligned},
+	} {
+		// A short list has no index. A long one does.
+		for _, hosts := range []int{8, 1000} {
+			var b []U128
+			for i := range 1 << 16 {
+				b = append(b, U128{Hi: 0x2001<<48 | uint64(i)<<17})
+			}
+			// Another exact /32 comes first in the same /16.
+			b = append(b, U128{Hi: 0xfd12000000010000}, U128{Hi: 0xfd12000000010000, Lo: 1})
+			for i := range hosts {
+				b = append(
+					b,
+					U128{Hi: site | 1, Lo: uint64(i)*4 + 1},
+					U128{Hi: site | 1, Lo: uint64(i)*4 + 3},
+				)
+			}
+			for i := range tt.n {
+				b = append(b, U128{Hi: tt.base + uint64(i)<<17})
+			}
+			slices.SortFunc(b, U128.Compare)
+
+			j := NewJump6(b)
+			if j.bitmap == nil || len(j.bitmap.exact) != 2 ||
+				(j.bitmap.fineIndex != nil) != (hosts == 1000) {
+				t.Fatalf("%s: wrong layout for %d hosts", tt.name, hosts)
+			}
+			if !slices.Equal(j.Bounds(), b) {
+				t.Fatalf("%s: boundaries changed during export", tt.name)
+			}
+			for _, k := range b[1<<16:] {
+				next, _ := ops6.next(k)
+				for _, x := range []U128{ops6.prev(k), k, next} {
+					if j.Contains(x) != Contains6(b, x) || j.Rank(x) != Rank6(b, x) {
+						t.Fatalf(
+							"%s: wrong membership or rank at %x with %d hosts",
+							tt.name,
+							x,
+							hosts,
+						)
+					}
+				}
+			}
+		}
+	}
+}

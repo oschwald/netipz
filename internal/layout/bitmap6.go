@@ -16,6 +16,7 @@ type bitmap6 struct {
 	small     [][4]uint16
 	pages40   []page6
 	pages48   [][4]uint64
+	exact     []exact6
 
 	// For rank and iteration, store bits 16 through 47 of each aligned
 	// boundary, grouped by /16. Keep the other boundaries in full.
@@ -37,8 +38,9 @@ type page6 struct {
 }
 
 // Each /32 with interior boundaries gets one entry in leaves. The top
-// two bits select a /40 page, a full rank lookup, or up to four /48
-// offsets. For the offsets, the next two bits hold the count minus one.
+// two bits select a /40 page, a range of aligned keys for an exact
+// search, or up to four /48 offsets. For the offsets, the next two bits
+// hold the count minus one.
 const (
 	leafPage       uint32 = 1 << 30
 	leafExact      uint32 = 2 << 30
@@ -46,9 +48,12 @@ const (
 	leafIndexMask         = 1<<leafCountShift - 1
 )
 
+// exact6 is the range in keys of the aligned boundaries inside one /32.
+type exact6 struct{ lo, hi uint32 }
+
 type sizes6 struct {
 	rows, pages, leaves, small, mid, last int
-	fine, exact                           int
+	fine, exact, exactLeaves              int
 }
 
 func newBitmap6(b []U128) *bitmap6 {
@@ -68,6 +73,7 @@ func newBitmap6(b []U128) *bitmap6 {
 		small:    make([][4]uint16, 0, size.small),
 		pages40:  make([]page6, 0, size.mid),
 		pages48:  make([][4]uint64, 0, size.last),
+		exact:    make([]exact6, 0, size.exactLeaves),
 		prefixes: make([]uint16, size.rows),
 		starts:   make([]uint32, size.rows+1),
 		keys:     make([]uint32, 0, len(b)-size.fine),
@@ -126,7 +132,7 @@ func measure6(b []U128) (sizes6, bool) {
 	}
 	// Budget 13 bytes per boundary for the bitmap tables. Each fine
 	// key also needs 12 extra bytes and up to three levels of offsets.
-	bytes := 1<<17 + s.rows*512 + (s.pages+2+s.mid)*72 + s.leaves*4 + s.small*8 + s.last*32
+	bytes := 1<<17 + s.rows*512 + (s.pages+2+s.mid)*72 + s.leaves*4 + s.small*8 + s.last*32 + s.exactLeaves*8
 	// Each populated /16 needs a prefix and an offset. Gaps cost nothing.
 	startBytes := 6*s.rows + 4
 	return s, bytes+startBytes+s.fine*(12+4*maxDepth) <= len(b)*13
@@ -151,6 +157,7 @@ func (s *sizes6) addLeaf(b []U128) {
 	for i, x := range b {
 		if !aligned48(x) {
 			s.exact += len(b)
+			s.exactLeaves++
 			return
 		}
 		if uint8(x.Hi>>16) != 0 &&
@@ -180,7 +187,6 @@ func (t *bitmap6) init(b []U128) {
 		}
 		t.index16[h] = uint16(row + 2)
 		t.prefixes[row] = uint16(h)
-		start := pos
 		slots := t.index24[row<<8 : row<<8+256]
 		row++
 		for i := range slots {
@@ -192,13 +198,6 @@ func (t *bitmap6) init(b []U128) {
 			slots[i] = uint16(len(t.pages32))
 			t.pages32 = append(t.pages32, t.page(b[pos:end], pos, 32))
 			pos = end
-		}
-		for _, x := range b[start:pos] {
-			if aligned48(x) {
-				t.keys = append(t.keys, uint32(x.Hi>>16))
-			} else {
-				t.fine = append(t.fine, x)
-			}
 		}
 		t.starts[row] = uint32(len(t.keys))
 	}
@@ -217,6 +216,9 @@ func (t *bitmap6) page(b []U128, before int, shift uint) page6 {
 		x := b[i]
 		bit := int(uint8(x.Hi >> shift))
 		end := groupEnd(b, i, shift)
+		if shift == 32 {
+			t.addKeys(b[i:end])
+		}
 		if x.Hi&(1<<shift-1) == 0 && x.Lo == 0 {
 			changes[bit>>6] ^= 1 << (bit & 63)
 			i++
@@ -249,12 +251,29 @@ func (t *bitmap6) page(b []U128, before int, shift uint) page6 {
 	return pg
 }
 
-func (t *bitmap6) addLeaf(b []U128, before int) {
+// addKeys must see each /32 before addLeaf does.
+func (t *bitmap6) addKeys(b []U128) {
 	for _, x := range b {
-		if !aligned48(x) {
-			t.leaves = append(t.leaves, leafExact)
-			return
+		if aligned48(x) {
+			t.keys = append(t.keys, uint32(x.Hi>>16))
+		} else {
+			t.fine = append(t.fine, x)
 		}
+	}
+}
+
+func (t *bitmap6) addLeaf(b []U128, before int) {
+	aligned := 0
+	for _, x := range b {
+		if aligned48(x) {
+			aligned++
+		}
+	}
+	if aligned < len(b) {
+		t.leaves = append(t.leaves, leafExact|uint32(len(t.exact)))
+		hi := len(t.keys)
+		t.exact = append(t.exact, exact6{uint32(hi - aligned), uint32(hi)})
+		return
 	}
 	if len(b) <= 4 {
 		var keys [4]uint16
@@ -287,8 +306,23 @@ func (t *bitmap6) contains(row uint16, x U128) bool {
 		// the parity of keys above x gives the parity at or below x.
 		above := (k - uint32(a[0])) ^ (k - uint32(a[1])) ^ (k - uint32(a[2])) ^ (k - uint32(a[3]))
 		return in != ((n^above>>31)&1 == 1)
-	case leaf == leafExact:
-		return t.rank(x)&1 != 0
+	case leaf >= leafExact:
+		// Count the aligned and the fine boundaries separately. An internal
+		// /48 is often above or below every aligned key in its /32.
+		ex := &t.exact[leaf&leafIndexMask]
+		lo, hi := ex.lo, ex.hi
+		if lo < hi {
+			k := uint32(x.Hi >> 16)
+			if k < t.keys[lo] {
+				hi = lo
+			} else if k < t.keys[hi-1] {
+				hi = lo + uint32(Rank4(t.keys[lo:hi], k))
+			}
+		}
+		if t.fineIndex != nil {
+			return (int(hi)+t.fineIndex.Rank(x))&1 != 0
+		}
+		return (int(hi)+Rank6(t.fine, x))&1 != 0
 	default:
 		next := &t.pages40[leaf&leafIndexMask]
 		bit = uint8(x.Hi >> 24)
