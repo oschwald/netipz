@@ -178,7 +178,7 @@ func buildBartFrozen(ranges []netipx.IPRange) (func(q []netip.Addr) int, bool) {
 	if t == nil {
 		return nil, false
 	}
-	frozen := t.AggregatePersist().Freeze()
+	frozen := t.Freeze()
 	return func(q []netip.Addr) int {
 		hits := 0
 		for _, ip := range q {

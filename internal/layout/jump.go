@@ -447,9 +447,9 @@ func (j *Jump6) Blocks(aligned func(int, uint64, []uint32), full func(int, []U12
 	// aligned key comes first on equal high words because its low word is zero.
 	fine := t.fine
 	pos := 0
-	for h, lo := range t.starts[:len(t.starts)-1] {
-		hi := t.starts[h+1]
-		base := (t.first + uint64(h)) << 48
+	for i, h := range t.prefixes {
+		lo, hi := t.starts[i], t.starts[i+1]
+		base := uint64(h) << 48
 		for lo < hi {
 			next := base | uint64(t.keys[lo])<<16
 			n := 0
@@ -482,8 +482,8 @@ func (j *Jump6) Equal(o *Jump6) bool {
 	if a == nil || b == nil {
 		return a == b && slices.Equal(j.b, o.b)
 	}
-	return a.first == b.first && slices.Equal(a.starts, b.starts) && slices.Equal(a.keys, b.keys) &&
-		slices.Equal(a.fine, b.fine)
+	return slices.Equal(a.prefixes, b.prefixes) && slices.Equal(a.starts, b.starts) &&
+		slices.Equal(a.keys, b.keys) && slices.Equal(a.fine, b.fine)
 }
 
 // Overlaps reports whether j and o share a key.
@@ -515,6 +515,9 @@ func (j *Jump6) Contains(x U128) bool {
 // span starts at from and ends at to.
 // from must not be above to.
 func (j *Jump6) ContainsSpan(from, to U128) bool {
+	if j.bitmap != nil && j.bitmap.uniform48(from, to) {
+		return j.Contains(from)
+	}
 	r := j.Rank(from)
 	if j.bitmap != nil {
 		return r&1 == 1 && j.Rank(to) == r
@@ -526,6 +529,9 @@ func (j *Jump6) ContainsSpan(from, to U128) bool {
 // starts at from and ends at to.
 // from must not be above to.
 func (j *Jump6) OverlapsSpan(from, to U128) bool {
+	if j.bitmap != nil && j.bitmap.uniform48(from, to) {
+		return j.Contains(from)
+	}
 	r := j.Rank(from)
 	if j.bitmap != nil {
 		return r&1 == 1 || j.Rank(to) > r

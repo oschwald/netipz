@@ -171,6 +171,11 @@ func TestQueriesOfLargeAlignedAndSparseSetsMatchNetipx(t *testing.T) {
 		ip := netip.AddrFrom4([4]byte{byte(i >> 16), byte(i >> 8), byte(i), 0})
 		add(netip.PrefixFrom(ip, 24))
 	}
+	// Put 32 hosts in each /16 of 10.0.0.0/8 to exercise the shared index.
+	for i := range 8192 {
+		ip := netip.AddrFrom4([4]byte{10, byte(i >> 5), byte(i << 3), 5})
+		add(netip.PrefixFrom(ip, 32))
+	}
 	// Keep 65,536 IPv6 boundaries in one /14 to exercise both empty bucket checks.
 	for i := 0; i < 1<<16; i += 2 {
 		ip := netip.AddrFrom16([16]byte{0: 0x20, 1: 1, 14: byte(i >> 8), 15: byte(i)})
@@ -188,7 +193,8 @@ func TestQueriesOfLargeAlignedAndSparseSetsMatchNetipx(t *testing.T) {
 	// netipx scans ranges for these queries. Sample hits, gaps and partial overlaps.
 	for _, s := range []string{
 		"0.0.0.0/24", "0.0.63.0/24", "0.0.64.0/23", "1.255.254.0/24",
-		"2.0.0.0/8", "10.0.0.1/32", "10.1.255.254/31", "128.0.0.0/1", "192.8.0.0/16", "255.255.255.0/24",
+		"2.0.0.0/8", "10.0.0.1/32", "10.1.255.254/31", "10.255.248.4/31",
+		"128.0.0.0/1", "192.8.0.0/16", "255.255.255.0/24",
 		"::/128", "2001::fffe/128", "2001::ffff/128", "2001::fffe/127",
 		"2004::/14", "2008:1000::/32", "2008:1000::/31", "2404::/14", "2400::/11", "ffff::/16",
 	} {
@@ -209,6 +215,11 @@ func TestLargeIPv6BitmapMatchesNetipx(t *testing.T) {
 		ip := netip.AddrFrom16([16]byte{0x20, 1, 0x12, 0x34, byte(i >> 8), byte(i)})
 		add(netipz.RangeOfPrefix(netip.PrefixFrom(ip, 48)))
 	}
+	// Add 10,000 internal hosts in a distant /48.
+	for i := 1; i < 20_000; i += 2 {
+		ip := netip.AddrFrom16([16]byte{0: 0xfd, 14: byte(i >> 8), 15: byte(i)})
+		add(netipz.IPRangeFrom(ip, ip))
+	}
 	// Mix aligned and exact endpoints, including a range across /16s.
 	add(netipz.MustParseIPRange("2001:1235::1-2003:1233:ffff:ffff:ffff:ffff:ffff:ffff"))
 	for _, s := range []string{
@@ -220,7 +231,7 @@ func TestLargeIPv6BitmapMatchesNetipx(t *testing.T) {
 	got, want := checkLargeSet(t, &ours, &ref)
 	for _, s := range []string{
 		"2001:1234:fffe::/48", "2001:1234:ffff::/48", "2001:1234::/32",
-		"2002::/16", "2003:1234:2::/64", "2003:1234:2::/63", "ffff::/16",
+		"2002::/16", "2003:1234:2::/64", "2003:1234:2::/63", "fd00::1/128", "fd00::2/127", "ffff::/16",
 	} {
 		p := netip.MustParsePrefix(s)
 		checkSetQueries(t, got, want, netipz.RangeOfPrefix(p), p)
