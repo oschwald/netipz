@@ -179,11 +179,60 @@ func TestQueriesOfLargeAlignedAndSparseSetsMatchNetipx(t *testing.T) {
 	}
 	// Cover whole /16s and /14s between boundaries and both ends of each family.
 	for _, s := range []string{
-		"192.0.0.0/12", "255.255.255.0/24",
+		"10.0.0.1/32", "10.1.255.255/32", "192.0.0.0/12", "255.255.255.0/24",
 		"::/128", "2008:1000::/32", "2400::/12", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128",
 	} {
 		add(netip.MustParsePrefix(s))
 	}
+	got, want := checkLargeSet(t, &ours, &ref)
+	// netipx scans ranges for these queries. Sample hits, gaps and partial overlaps.
+	for _, s := range []string{
+		"0.0.0.0/24", "0.0.63.0/24", "0.0.64.0/23", "1.255.254.0/24",
+		"2.0.0.0/8", "10.0.0.1/32", "10.1.255.254/31", "128.0.0.0/1", "192.8.0.0/16", "255.255.255.0/24",
+		"::/128", "2001::fffe/128", "2001::ffff/128", "2001::fffe/127",
+		"2004::/14", "2008:1000::/32", "2008:1000::/31", "2404::/14", "2400::/11", "ffff::/16",
+	} {
+		p := netip.MustParsePrefix(s)
+		checkSetQueries(t, got, want, netipz.RangeOfPrefix(p), p)
+	}
+}
+
+func TestLargeIPv6BitmapMatchesNetipx(t *testing.T) {
+	var ours netipz.IPSetBuilder
+	var ref netipx.IPSetBuilder
+	add := func(r netipz.IPRange) {
+		ours.AddRange(r)
+		ref.AddRange(refRange(r))
+	}
+	// Alternate /48s in one /32 to fill the last level of the bitmap.
+	for i := 0; i < 1<<16; i += 2 {
+		ip := netip.AddrFrom16([16]byte{0x20, 1, 0x12, 0x34, byte(i >> 8), byte(i)})
+		add(netipz.RangeOfPrefix(netip.PrefixFrom(ip, 48)))
+	}
+	// Mix aligned and exact endpoints, including a range across /16s.
+	add(netipz.MustParseIPRange("2001:1235::1-2003:1233:ffff:ffff:ffff:ffff:ffff:ffff"))
+	for _, s := range []string{
+		"::/128", "2003:1234:1::/48", "2003:1234:2::/64", "2003:1235:3::/48",
+		"ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128",
+	} {
+		add(netipz.RangeOfPrefix(netip.MustParsePrefix(s)))
+	}
+	got, want := checkLargeSet(t, &ours, &ref)
+	for _, s := range []string{
+		"2001:1234:fffe::/48", "2001:1234:ffff::/48", "2001:1234::/32",
+		"2002::/16", "2003:1234:2::/64", "2003:1234:2::/63", "ffff::/16",
+	} {
+		p := netip.MustParsePrefix(s)
+		checkSetQueries(t, got, want, netipz.RangeOfPrefix(p), p)
+	}
+}
+
+func checkLargeSet(
+	t *testing.T,
+	ours *netipz.IPSetBuilder,
+	ref *netipx.IPSetBuilder,
+) (*netipz.IPSet, *netipx.IPSet) {
+	t.Helper()
 	got, err := ours.IPSet()
 	if err != nil {
 		t.Fatal(err)
@@ -193,6 +242,9 @@ func TestQueriesOfLargeAlignedAndSparseSetsMatchNetipx(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if !sameRanges(got.Ranges(), want.Ranges()) {
+		t.Fatal("large set ranges differ from netipx")
+	}
 	for _, r := range want.Ranges() {
 		for _, ip := range []netip.Addr{r.From().Prev(), r.From(), r.To(), r.To().Next()} {
 			if ip.IsValid() && got.Contains(ip) != want.Contains(ip) {
@@ -200,16 +252,13 @@ func TestQueriesOfLargeAlignedAndSparseSetsMatchNetipx(t *testing.T) {
 			}
 		}
 	}
-	// netipx scans ranges for these queries. Sample hits, gaps and partial overlaps.
-	for _, s := range []string{
-		"0.0.0.0/24", "0.0.63.0/24", "0.0.64.0/23", "1.255.254.0/24",
-		"2.0.0.0/8", "128.0.0.0/1", "192.8.0.0/16", "255.255.255.0/24",
-		"::/128", "2001::fffe/128", "2001::ffff/128", "2001::fffe/127",
-		"2004::/14", "2008:1000::/32", "2008:1000::/31", "2404::/14", "2400::/11", "ffff::/16",
-	} {
-		p := netip.MustParsePrefix(s)
-		checkSetQueries(t, got, want, netipz.RangeOfPrefix(p), p)
+	if !slices.Equal(got.Prefixes(), want.Prefixes()) {
+		t.Fatal("large set prefixes differ from netipx")
 	}
+	if n := testing.AllocsPerRun(3, func() { got.Ranges() }); n != 1 {
+		t.Fatalf("Ranges allocated %v times, want 1", n)
+	}
+	return got, want
 }
 
 func checkSetQueries(

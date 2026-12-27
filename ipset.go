@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"math"
 	"net/netip"
-	"slices"
 
 	"github.com/oschwald/netipz/internal/layout"
 )
@@ -24,55 +23,95 @@ const rangesChunk = 32
 // Ranges returns the set as a sorted list of ranges, IPv4 first. No two
 // ranges overlap or touch, so no shorter list exists.
 func (s *IPSet) Ranges() []IPRange {
-	b4, b6 := s.v4.Bounds(), s.v6.Bounds()
-	n4 := (len(b4) + 1) / 2
-	out := make([]IPRange, n4+(len(b6)+1)/2)
-
-	// Each address goes straight to its place in out. A range that is
-	// made first and then copied to out costs a store-forwarding stall.
-	for i := range len(b4) / 2 {
-		out[i].from = layout.Addr4(b4[2*i])
-		out[i].to = layout.Addr4(b4[2*i+1] - 1)
+	n4, n6 := s.v4.Len(), s.v6.Len()
+	out := make([]IPRange, (n4+1)/2+(n6+1)/2)
+	s.v4.Blocks(func(pos int, base uint32, low []byte) {
+		fillRanges4(out[pos/2:], pos, base, low, 8)
+	}, func(pos int, keys []uint32) {
+		fillRanges4(out[pos/2:], pos, 0, keys, 0)
+	})
+	if n4&1 != 0 {
+		out[n4/2].to = layout.Addr4(math.MaxUint32)
 	}
-	// A boundary with no end boundary starts a range that ends at the
-	// highest address.
-	if len(b4)&1 == 1 {
-		out[n4-1].from = layout.Addr4(b4[len(b4)-1])
-		out[n4-1].to = layout.Addr4(math.MaxUint32)
+	out6 := out[(n4+1)/2:]
+	s.v6.Blocks(func(pos int, base uint64, low []uint32) {
+		fillRanges6(out6[pos/2:], pos, base, low, nil)
+	}, func(pos int, keys []layout.U128) {
+		fillRanges6(out6[pos/2:], pos, 0, nil, keys)
+	})
+	if n6&1 != 0 {
+		out6[n6/2].to = layout.Addr6(layout.U128{Hi: math.MaxUint64, Lo: math.MaxUint64})
 	}
+	return out
+}
 
-	out6 := out[n4:]
-	if len(b6) > 1 {
-		// The buffer is outside the loop, so the stack gets its zeros
-		// once, and not at all for a set with no IPv6 range.
-		var buf [rangesChunk][16]byte
-		for pairs := b6[:len(b6)&^1]; len(pairs) > 0; {
-			n := min(len(pairs), rangesChunk)
-			for i := 0; i < n; i += 2 {
-				from, to := pairs[i], pairs[i+1]
-				// to is the first key after the range.
+// A block that starts at an odd index closes the previous block's last range.
+// Write pairs directly to the result to avoid copying an IPRange per pair.
+func fillRanges4[K byte | uint32](dst []IPRange, pos int, base uint32, keys []K, shift uint) {
+	if pos&1 != 0 {
+		dst[0].to = layout.Addr4((base | uint32(keys[0])<<shift) - 1)
+		dst = dst[1:]
+		keys = keys[1:]
+	}
+	for i := range len(keys) / 2 {
+		dst[i].from = layout.Addr4(base | uint32(keys[2*i])<<shift)
+		dst[i].to = layout.Addr4((base | uint32(keys[2*i+1])<<shift) - 1)
+	}
+	if len(keys)&1 != 0 {
+		dst[len(keys)/2].from = layout.Addr4(base | uint32(keys[len(keys)-1])<<shift)
+	}
+}
+
+// fillRanges6 converts either /48 offsets or full IPv6 keys. Write
+// both words of each address before loading the 16 bytes as a unit.
+func fillRanges6(dst []IPRange, pos int, base uint64, low []uint32, full []layout.U128) {
+	key := func(i int) layout.U128 {
+		if low != nil {
+			return layout.U128{Hi: base | uint64(low[i])<<16}
+		}
+		return full[i]
+	}
+	i := pos & 1
+	if i != 0 {
+		dst[0].to = layout.Addr6(sub128(key(0), layout.U128{Lo: 1}))
+		dst = dst[1:]
+	}
+	var buf [rangesChunk][16]byte
+	count := len(low) + len(full)
+	for i+1 < count {
+		n := min(rangesChunk, (count-i)&^1)
+		if low != nil {
+			keys := low[i : i+n]
+			for k := 0; k < n; k += 2 {
+				binary.BigEndian.PutUint64(buf[k][:8], base|uint64(keys[k])<<16)
+				binary.BigEndian.PutUint64(buf[k][8:], 0)
+				binary.BigEndian.PutUint64(buf[k+1][:8], (base|uint64(keys[k+1])<<16)-1)
+				binary.BigEndian.PutUint64(buf[k+1][8:], math.MaxUint64)
+			}
+		} else {
+			keys := full[i : i+n]
+			for k := 0; k < n; k += 2 {
+				from, to := keys[k], keys[k+1]
 				if to.Lo == 0 {
 					to.Hi--
 				}
 				to.Lo--
-				binary.BigEndian.PutUint64(buf[i][:8], from.Hi)
-				binary.BigEndian.PutUint64(buf[i][8:], from.Lo)
-				binary.BigEndian.PutUint64(buf[i+1][:8], to.Hi)
-				binary.BigEndian.PutUint64(buf[i+1][8:], to.Lo)
+				binary.BigEndian.PutUint64(buf[k][:8], from.Hi)
+				binary.BigEndian.PutUint64(buf[k][8:], from.Lo)
+				binary.BigEndian.PutUint64(buf[k+1][:8], to.Hi)
+				binary.BigEndian.PutUint64(buf[k+1][8:], to.Lo)
 			}
-			for i := range n / 2 {
-				out6[i].from = netip.AddrFrom16(buf[2*i])
-				out6[i].to = netip.AddrFrom16(buf[2*i+1])
-			}
-			pairs, out6 = pairs[n:], out6[n/2:]
 		}
+		for k := range n / 2 {
+			dst[k].from = netip.AddrFrom16(buf[2*k])
+			dst[k].to = netip.AddrFrom16(buf[2*k+1])
+		}
+		dst = dst[n/2:]
+		i += n
 	}
-	if len(b6)&1 == 1 {
-		highest := layout.U128{Hi: math.MaxUint64, Lo: math.MaxUint64}
-		out6[0].from = layout.Addr6(b6[len(b6)-1])
-		out6[0].to = layout.Addr6(highest)
+	if i < count {
+		dst[0].from = layout.Addr6(key(i))
 	}
-	return out
 }
 
 // Prefixes returns the set as a sorted list of prefixes, IPv4 first. No
@@ -93,7 +132,7 @@ func (s *IPSet) Prefixes() []netip.Prefix {
 
 // Equal reports whether s and o hold the same addresses.
 func (s *IPSet) Equal(o *IPSet) bool {
-	return slices.Equal(s.v4.Bounds(), o.v4.Bounds()) && slices.Equal(s.v6.Bounds(), o.v6.Bounds())
+	return s.v4.Equal(&o.v4) && s.v6.Equal(&o.v6)
 }
 
 // Contains reports whether ip is in s. The set holds no zones, so an address
@@ -142,13 +181,11 @@ func (s *IPSet) ContainsPrefix(p netip.Prefix) bool {
 
 // Overlaps reports whether s and b share an address.
 func (s *IPSet) Overlaps(b *IPSet) bool {
-	a4, a6 := s.v4.Bounds(), s.v6.Bounds()
-	// netipx does not read b if s is empty, so a nil b is not an error
-	// there.
-	if len(a4)+len(a6) == 0 {
+	// As in netipx, an empty receiver doesn't read b, which can be nil.
+	if s.v4.Len() == 0 && s.v6.Len() == 0 {
 		return false
 	}
-	return layout.Overlaps4(a4, b.v4.Bounds()) || layout.Overlaps6(a6, b.v6.Bounds())
+	return s == b || s.v4.Overlaps(&b.v4) || s.v6.Overlaps(&b.v6)
 }
 
 // OverlapsRange reports whether at least one address of r is in s. It
@@ -207,15 +244,17 @@ func (s *IPSet) RemoveFreePrefix(bitLen uint8) (p netip.Prefix, newSet *IPSet, o
 			next = add128(last, layout.U128{Lo: 1})
 		}
 	}
+	var b4 []uint32
+	var b6 []layout.U128
 	if bitLen <= 32 {
-		b4 := s.v4.Bounds()
+		b4 = s.v4.Bounds()
 		for i := 0; i < len(b4); i += 2 {
 			from, to := span4At(b4, i)
 			consider(from, to, true, 32)
 		}
 	}
 	if bitLen <= 128 {
-		b6 := s.v6.Bounds()
+		b6 = s.v6.Bounds()
 		for i := 0; i < len(b6); i += 2 {
 			from, to := span6At(b6, i)
 			consider(from, to, false, 128)
@@ -226,7 +265,7 @@ func (s *IPSet) RemoveFreePrefix(bitLen uint8) (p netip.Prefix, newSet *IPSet, o
 	}
 
 	p = netip.PrefixFrom(keyPrefix(block, 0, blockIs4).Addr(), int(bitLen))
-	return p, s.without(p), true
+	return p, s.without(p, b4, b6), true
 }
 
 // span4At returns the first and the last key of the range that starts at
@@ -264,17 +303,17 @@ func prefixKeys6(p netip.Prefix) (from, to layout.U128) {
 	return from, or128(from, host)
 }
 
-// without returns s with every address of p taken out. p must be valid.
-func (s *IPSet) without(p netip.Prefix) *IPSet {
+// Reuse the boundaries from the search so a bitmap expands only once.
+func (s *IPSet) without(p netip.Prefix, b4 []uint32, b6 []layout.U128) *IPSet {
 	if p.Addr().Is4() {
 		from, to := prefixKeys4(p)
 		cut := layout.FromSpans4([]layout.Span[uint32]{{From: from, To: to}})
-		v4 := layout.Merge4(s.v4.Bounds(), cut, layout.Subtract)
+		v4 := layout.Merge4(b4, cut, layout.Subtract)
 		return &IPSet{v4: *layout.NewJump4(v4), v6: s.v6}
 	}
 	from, to := prefixKeys6(p)
 	cut := layout.FromSpans6([]layout.Span[layout.U128]{{From: from, To: to}})
-	v6 := layout.Merge6(s.v6.Bounds(), cut, layout.Subtract)
+	v6 := layout.Merge6(b6, cut, layout.Subtract)
 	return &IPSet{v4: s.v4, v6: *layout.NewJump6(v6)}
 }
 

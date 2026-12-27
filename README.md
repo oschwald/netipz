@@ -58,16 +58,17 @@ that still uses netipx, make a new one from `From` and `To`.
 ## Performance
 
 In [benchmarks](bench/RESULTS.md) that requested 1 million ranges,
-netipx took 7.9 to 59 times as long as netipz for batches of independent
+netipx took 6.2 to 79 times as long as netipz for batches of independent
 random lookups. Most queries missed. When each lookup depended on the
-previous result, netipx took 4.4 times as long on IPv6 and 16 times as
+previous result, netipx took 3.3 times as long on IPv6 and 19 times as
 long on IPv4.
 
 The largest gain came from the IPv4 test with 1 million requested
 prefixes. Its range boundaries all fall on /24s and are dense enough
 for a bitmap. At 100,000 prefixes, the boundaries are too sparse, so
-netipz uses the regular jump table. One unaligned boundary also
-switches the entire IPv4 set to the jump table.
+netipz uses the regular jump table. On the Internet routing table,
+adding 1,000 prefixes in 10.0.0.0/8 kept the bitmap. Hits on those
+prefixes took 9.34 ns, compared with 3.18 ns for the original routes.
 
 The table shows median ns per `Contains` call in 3 runs on an Intel
 Core Ultra 7 265K. Each lookup uses a new random address. The generator
@@ -75,19 +76,20 @@ uses prefix lengths like those in a routing table.
 
 | Requested input          | netipx | netipz |
 | ------------------------ | -----: | -----: |
-| IPv4, 100,000 prefixes   | 114.40 |   4.90 |
-| IPv4, 1,000,000 prefixes | 258.60 |   4.37 |
-| IPv6, 100,000 prefixes   | 111.20 |   9.44 |
-| IPv6, 1,000,000 prefixes | 255.40 |  32.13 |
+| IPv4, 100,000 prefixes   | 115.60 |   4.91 |
+| IPv4, 1,000,000 prefixes | 259.90 |   3.27 |
+| IPv6, 100,000 prefixes   | 113.80 |  10.19 |
+| IPv6, 1,000,000 prefixes | 276.00 |  44.81 |
 
-At 1 million requested prefixes, netipz used 11.7 bytes per merged IPv4
+At 1 million requested prefixes, netipz used 4.9 bytes per merged IPv4
 range and 36.2 per IPv6 range. netipx used 48 bytes for both. On the
-IPv4 input, `ContainsPrefix` took 7.24 ns per query in netipz and
-3.59 ms in netipx.
+IPv4 input, `ContainsPrefix` took 6.15 ns per query in netipz and
+4.12 ms in netipx.
 
 Small sets have different trade-offs. An empty set used 176 bytes in
-netipz and 24 in netipx. On sets of 10 and 1,000 ranges, `Ranges` took
-longer in netipz.
+netipz and 24 in netipx. With 10 ranges, netipx returned `Ranges`
+faster for both address families. At 1,000 ranges, the faster package
+varied between runs.
 
 [bench/RESULTS.md](bench/RESULTS.md) covers build times, set operations
 and other inputs. It also compares netipz with
@@ -150,21 +152,28 @@ netipx.
 
 ## How it works
 
-A set is one sorted array per address family. The array holds the points
-where membership changes: the first address of each range and the first
-address after it. An address is in the set if an odd count of those points
-is at or below it.
+A set stores the points where membership changes, in order for each
+address family. Each range contributes its first address and the address
+after its last, if one exists. An address belongs to the set if an odd
+number of these boundaries are at or below it.
 
 A jump table uses the top bits of the address to find a starting point
 in the array. A lookup usually compares 4 entries. A part of the address
-space that holds many ranges gets a table of its own.
+space that holds many ranges gets a table of its own. For large, sparse
+IPv6 sets, `Contains` can rule out an empty /14 before it reads the
+jump table.
 
-For large IPv4 sets, a bitmap replaces the jump table if the boundaries
-are dense enough and all fall on /24s. Each bit marks a /24 where
-membership changes. For large, sparse IPv6 sets, `Contains` can rule out
-an empty /14 before it reads the jump table.
+Large, dense sets can use bitmaps in place of the jump table. IPv4
+stores one membership bit per /24. IPv6 starts with a /16 table and
+checks smaller blocks down to /48 as needed. The bitmap uses exact
+searches in IPv4 /16s and IPv6 /32s with finer boundaries. If too
+many keys need exact searches or the index would take too much
+space, netipz uses a jump table for that family.
 
-Union, intersection and subtraction are each one pass over 2 arrays.
+The bitmaps keep aligned boundaries as offsets within each /16.
+`Ranges` converts them directly into the result. Union, intersection
+and subtraction merge two arrays in one pass after expanding any
+compact boundaries.
 
 ## License
 

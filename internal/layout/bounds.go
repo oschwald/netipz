@@ -1,6 +1,9 @@
 package layout
 
-import "slices"
+import (
+	"cmp"
+	"slices"
+)
 
 // A boundary array holds a set of keys as the points where membership
 // changes. The array is sorted and strictly increasing. An even index holds
@@ -27,10 +30,21 @@ const (
 // FromSpans4 returns the boundary array for the union of spans. The spans
 // can be in any order and can overlap. Each span must have From at or
 // below To. FromSpans4 sorts spans in place.
-func FromSpans4(spans []Span[uint32]) []uint32 { return fromSpans(spans, &ops4) }
+func FromSpans4(spans []Span[uint32]) []uint32 {
+	// The extra slice pays for itself on large, unordered batches.
+	if len(spans) >= 1<<16 && mixedOrder4(spans) {
+		radix4(spans)
+	} else {
+		slices.SortFunc(spans, func(a, b Span[uint32]) int { return cmp.Compare(a.From, b.From) })
+	}
+	return fromSortedSpans(spans, &ops4)
+}
 
 // FromSpans6 is FromSpans4 for IPv6 keys.
-func FromSpans6(spans []Span[U128]) []U128 { return fromSpans(spans, &ops6) }
+func FromSpans6(spans []Span[U128]) []U128 {
+	slices.SortFunc(spans, func(a, b Span[U128]) int { return a.From.Compare(b.From) })
+	return fromSortedSpans(spans, &ops6)
+}
 
 // Spans4 returns the ranges in b, in order.
 func Spans4(b []uint32) []Span[uint32] { return toSpans(b, &ops4) }
@@ -107,9 +121,57 @@ func Overlaps4(a, b []uint32) bool { return overlaps(a, b, &ops4) }
 // Overlaps6 is Overlaps4 for IPv6 keys.
 func Overlaps6(a, b []U128) bool { return overlaps(a, b, &ops6) }
 
-func fromSpans[K any](spans []Span[K], ops *keyOps[K]) []K {
-	slices.SortFunc(spans, func(a, b Span[K]) int { return ops.compare(a.From, b.From) })
+// The standard sort does less work on ordered and nearly ordered spans.
+func mixedOrder4(spans []Span[uint32]) bool {
+	up, down := 0, 0
+	prev := spans[0].From
+	for _, s := range spans[1:] {
+		if s.From < prev {
+			down++
+		} else if s.From > prev {
+			up++
+		}
+		// A handful of additions to an ordered list should stay on the standard sort.
+		if up >= 8 && down >= 8 {
+			return true
+		}
+		prev = s.From
+	}
+	return false
+}
 
+// radix4 sorts large batches by the start address. Skip bytes shared by all spans.
+func radix4(spans []Span[uint32]) {
+	var counts [4][256]int
+	for _, s := range spans {
+		counts[0][byte(s.From)]++
+		counts[1][byte(s.From>>8)]++
+		counts[2][byte(s.From>>16)]++
+		counts[3][byte(s.From>>24)]++
+	}
+	src, dst := spans, make([]Span[uint32], len(spans))
+	for i := range counts {
+		c := &counts[i]
+		shift := uint(i * 8)
+		if c[byte(src[0].From>>shift)] == len(src) {
+			continue
+		}
+		n := 0
+		for j, v := range c {
+			c[j], n = n, n+v
+		}
+		for _, s := range src {
+			digit := byte(s.From >> shift)
+			dst[c[digit]] = s
+			c[digit]++
+		}
+		src, dst = dst, src
+	}
+	// An odd number of passes leaves the result in the temporary slice.
+	copy(spans, src)
+}
+
+func fromSortedSpans[K any](spans []Span[K], ops *keyOps[K]) []K {
 	out := make([]K, 0, 2*len(spans))
 	for i := 0; i < len(spans); {
 		from, to := spans[i].From, spans[i].To
@@ -189,6 +251,16 @@ func complement[K any](b []K, ops *keyOps[K]) []K {
 	out := make([]K, 0, len(b)+1)
 	out = append(out, lowest)
 	return append(out, b...)
+}
+
+func overlapsIndexed[K any](b []K, intersects func(K, K) bool, ops *keyOps[K]) bool {
+	for len(b) >= 2 {
+		if intersects(b[0], ops.prev(b[1])) {
+			return true
+		}
+		b = b[2:]
+	}
+	return len(b) != 0 && intersects(b[0], ops.highest)
 }
 
 func overlaps[K any](a, b []K, ops *keyOps[K]) bool {

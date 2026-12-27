@@ -3,6 +3,7 @@ package layout
 import (
 	"math"
 	"math/bits"
+	"slices"
 )
 
 // A jump table splits a boundary array into buckets by the top bits of the
@@ -71,19 +72,6 @@ type Jump4 struct {
 	indexShift uint8
 }
 
-// For sets made of whole /24s, one bit marks each /24 where membership
-// changes. Each /16 selects a page of 256 bits.
-type pages4 struct {
-	pages []page4
-	index [1 << 16]uint16
-}
-
-type page4 struct {
-	mask [4]uint64
-	base uint32   // boundaries before this page
-	rank [4]uint8 // boundaries within this page before each word, at most 192
-}
-
 // kids holds the tables of the buckets that have one.
 type kids[J any] struct {
 	// tables is in bucket order.
@@ -95,25 +83,98 @@ type kids[J any] struct {
 	rank []uint32
 }
 
-// NewJump4 returns a Jump4 for the boundary array b. It keeps b and does
-// not copy it, so b must not change.
+// NewJump4 indexes b. The caller must not modify b.
 func NewJump4(b []uint32) *Jump4 {
 	checkLen(len(b))
 	if pages := newPages4(b); pages != nil {
-		return &Jump4{b: b, pages: pages}
+		return &Jump4{pages: pages}
 	}
 	j := new(Jump4)
 	j.init(b, 1)
 	return j
 }
 
+// Len returns the number of boundaries.
+func (j *Jump4) Len() int {
+	if j.pages != nil {
+		return len(j.pages.low)
+	}
+	return len(j.b)
+}
+
 // Bounds returns the boundary array of j. The caller must not change it.
-func (j *Jump4) Bounds() []uint32 { return j.b }
+func (j *Jump4) Bounds() []uint32 {
+	if j.pages == nil {
+		return j.b
+	}
+	b := make([]uint32, j.Len())
+	j.Blocks(func(pos int, base uint32, low []byte) {
+		for i, k := range low {
+			b[pos+i] = base | uint32(k)<<8
+		}
+	}, func(pos int, keys []uint32) { copy(b[pos:], keys) })
+	return b
+}
+
+// Blocks visits the boundaries in order. Each call gives the starting
+// index and either /24 offsets from a common /16 or full IPv4 keys.
+// The caller must not change the slices.
+func (j *Jump4) Blocks(aligned func(int, uint32, []byte), full func(int, []uint32)) {
+	p := j.pages
+	if p == nil {
+		full(0, j.b)
+		return
+	}
+	lo := 0
+	for k, h := range p.prefixes {
+		hi := len(p.low)
+		if k+1 < len(p.prefixes) {
+			hi = p.start(p.prefixes[k+1])
+		}
+		i := int(p.index[h])
+		if i < len(p.pages) {
+			aligned(lo, uint32(h)<<16, p.low[lo:hi])
+		} else {
+			ex := p.exceptions[i-len(p.pages)]
+			full(lo, p.special[ex.lo:ex.hi])
+		}
+		lo = hi
+	}
+}
+
+// Equal compares sets without rebuilding the boundaries. The boundaries
+// alone determine which representation both sets use.
+func (j *Jump4) Equal(o *Jump4) bool {
+	a, b := j.pages, o.pages
+	if a == nil || b == nil {
+		return a == b && slices.Equal(j.b, o.b)
+	}
+	return a.index == b.index && slices.Equal(a.pages, b.pages) &&
+		slices.Equal(a.exceptions, b.exceptions) &&
+		slices.Equal(a.special, b.special)
+}
+
+// Overlaps reports whether j and o share a key.
+func (j *Jump4) Overlaps(o *Jump4) bool {
+	if j.pages == nil && o.pages == nil {
+		return Overlaps4(j.b, o.b)
+	}
+	// Probe the bitmap with the other set's ranges. If both sets have
+	// bitmaps, expand only the smaller one.
+	if j.pages == nil || o.pages != nil && j.Len() < o.Len() {
+		j, o = o, j
+	}
+	return overlapsIndexed(o.Bounds(), j.OverlapsSpan, &ops4)
+}
 
 // Contains reports whether x is in the set.
 func (j *Jump4) Contains(x uint32) bool {
-	if j.pages != nil {
-		return j.pages.rank(x)&1 == 1
+	if p := j.pages; p != nil {
+		i := int(p.index[x>>16])
+		if i < len(p.pages) {
+			return p.pages[i][x>>14&3]>>(x>>8&63)&1 != 0
+		}
+		return p.exception(i, x)&1 == 1
 	}
 	// A set this small has no table.
 	if len(j.b) < window {
@@ -157,9 +218,18 @@ func (j *Jump4) Contains(x uint32) bool {
 // span starts at from and ends at to.
 // from must not be above to.
 func (j *Jump4) ContainsSpan(from, to uint32) bool {
-	// b[r] is the first boundary above from. The span is in the set if
-	// from is in a range and that range does not end before to.
+	if p := j.pages; p != nil && from>>14 == to>>14 {
+		if i := int(p.index[from>>16]); i < len(p.pages) {
+			mask := spanMask4(from, to)
+			return p.pages[i][from>>14&3]&mask == mask
+		}
+	}
+	// Both ends must have the same odd rank. In a boundary array we can
+	// check the next boundary directly instead of looking up the second rank.
 	r := j.Rank(from)
+	if j.pages != nil {
+		return r&1 == 1 && j.Rank(to) == r
+	}
 	return r&1 == 1 && (r == len(j.b) || to < j.b[r])
 }
 
@@ -167,18 +237,30 @@ func (j *Jump4) ContainsSpan(from, to uint32) bool {
 // starts at from and ends at to.
 // from must not be above to.
 func (j *Jump4) OverlapsSpan(from, to uint32) bool {
+	if p := j.pages; p != nil && from>>14 == to>>14 {
+		if i := int(p.index[from>>16]); i < len(p.pages) {
+			return p.pages[i][from>>14&3]&spanMask4(from, to) != 0
+		}
+	}
 	// The span overlaps the set if from is in a range or a range starts
 	// at or before to.
 	r := j.Rank(from)
+	if j.pages != nil {
+		return r&1 == 1 || j.Rank(to) > r
+	}
 	return r&1 == 1 || (r < len(j.b) && j.b[r] <= to)
 }
 
 // Rank returns the count of boundaries at or below x.
-// Rank and Contains share the bitmap lookup. Keep their jump table loops
+// Rank and Contains both use the bitmap. Keep their jump table loops
 // in sync. Calling Rank from Contains on that path was up to 5% slower.
 func (j *Jump4) Rank(x uint32) int {
-	if j.pages != nil {
-		return j.pages.rank(x)
+	if p := j.pages; p != nil {
+		i := int(p.index[x>>16])
+		if i < len(p.pages) {
+			return p.rankOf(i, x)
+		}
+		return p.exception(i, x)
 	}
 	// A set this small has no table.
 	if len(j.b) < window {
@@ -277,72 +359,6 @@ func (j *Jump4) init(b []uint32, depth int) {
 	j.kids = k
 }
 
-func newPages4(b []uint32) *pages4 {
-	// The page index alone costs 128 KiB. Use it only when the
-	// ordinary jump table would take at least 512 KiB.
-	if len(b) < 1<<17 {
-		return nil
-	}
-
-	// Each new /16 needs a page. A gap before it needs one more,
-	// since all the empty /16s in a gap share a rank.
-	const blocks = 1 << 16
-	n, prev := 0, -1
-	for _, k := range b {
-		if k&255 != 0 {
-			return nil
-		}
-		h := int(k >> 16)
-		n += min(h-prev, 2)
-		prev = h
-	}
-	if prev < blocks-1 {
-		n++
-	}
-	// At eight boundaries per page, the pages cost five bytes per boundary.
-	if n > len(b)/8 {
-		return nil
-	}
-
-	p := &pages4{pages: make([]page4, n)}
-	h, pos := 0, 0
-	for i := range p.pages {
-		page := &p.pages[i]
-		page.base = uint32(pos)
-		next := blocks
-		if pos < len(b) {
-			next = int(b[pos] >> 16)
-		}
-		if h < next {
-			for ; h < next; h++ {
-				p.index[h] = uint16(i)
-			}
-			continue
-		}
-		p.index[h] = uint16(i)
-		for pos < len(b) && int(b[pos]>>16) == h {
-			k := b[pos]
-			page.mask[k>>14&3] |= 1 << (k >> 8 & 63)
-			pos++
-		}
-		h++
-		rank := 0
-		for w, mask := range page.mask {
-			page.rank[w] = uint8(rank)
-			rank += bits.OnesCount64(mask)
-		}
-	}
-	return p
-}
-
-// rank counts the boundaries through x. Shift out the bits above x.
-func (p *pages4) rank(x uint32) int {
-	page := &p.pages[p.index[x>>16]]
-	w := x >> 14 & 3
-	mask := page.mask[w] << (63 - (x >> 8 & 63))
-	return int(page.base) + int(page.rank[w]) + bits.OnesCount64(mask)
-}
-
 // index returns the table index for k: the bits of k that follow the
 // common prefix.
 func (j *Jump4) index(k uint32) uint32 {
@@ -365,11 +381,12 @@ func (j *Jump4) child(h uint) *Jump4 {
 	return &k.tables[int(k.rank[h>>6])+bits.OnesCount64(word&(bit-1))]
 }
 
-// Jump6 indexes IPv6 boundaries with a jump table. Large, sparse sets
+// Jump6 uses a bitmap or a jump table. Large, sparse jump tables
 // also use a filter to reject addresses in empty /14s.
 //
 //nolint:govet // The lookup benchmarks ran with this field order.
 type Jump6 struct {
+	bitmap      *bitmap6
 	b           []U128
 	offsets     []uint32
 	kids        *kids[Jump6]
@@ -381,10 +398,12 @@ type Jump6 struct {
 	skipEmpty  bool
 }
 
-// NewJump6 returns a Jump6 for the boundary array b. It keeps b and does
-// not copy it, so b must not change.
+// NewJump6 indexes b. The caller must not modify b.
 func NewJump6(b []U128) *Jump6 {
 	checkLen(len(b))
+	if bitmap := newBitmap6(b); bitmap != nil {
+		return &Jump6{bitmap: bitmap}
+	}
 	j := new(Jump6)
 	j.init(b, 1)
 	if len(b) >= 1<<14 {
@@ -393,11 +412,102 @@ func NewJump6(b []U128) *Jump6 {
 	return j
 }
 
+// Len returns the number of boundaries.
+func (j *Jump6) Len() int {
+	if j.bitmap != nil {
+		return len(j.bitmap.keys) + len(j.bitmap.fine)
+	}
+	return len(j.b)
+}
+
 // Bounds returns the boundary array of j. The caller must not change it.
-func (j *Jump6) Bounds() []U128 { return j.b }
+func (j *Jump6) Bounds() []U128 {
+	if j.bitmap == nil {
+		return j.b
+	}
+	b := make([]U128, j.Len())
+	j.Blocks(func(pos int, base uint64, low []uint32) {
+		for i, k := range low {
+			b[pos+i].Hi = base | uint64(k)<<16
+		}
+	}, func(pos int, keys []U128) { copy(b[pos:], keys) })
+	return b
+}
+
+// Blocks visits the boundaries in order. Each call gives the starting
+// index and either /48 offsets from a common /16 or full IPv6 keys.
+// The caller must not change the slices.
+func (j *Jump6) Blocks(aligned func(int, uint64, []uint32), full func(int, []U128)) {
+	t := j.bitmap
+	if t == nil {
+		full(0, j.b)
+		return
+	}
+	// Merge runs of aligned keys with the intervening exact keys. An
+	// aligned key comes first on equal high words because its low word is zero.
+	fine := t.fine
+	pos := 0
+	for h, lo := range t.starts[:len(t.starts)-1] {
+		hi := t.starts[h+1]
+		base := (t.first + uint64(h)) << 48
+		for lo < hi {
+			next := base | uint64(t.keys[lo])<<16
+			n := 0
+			for n < len(fine) && fine[n].Hi < next {
+				n++
+			}
+			if n > 0 {
+				full(pos, fine[:n])
+				pos += n
+				fine = fine[n:]
+			}
+			end := hi
+			if len(fine) > 0 && fine[0].Hi < base|uint64(t.keys[hi-1])<<16 {
+				end = lo + uint32(Rank4(t.keys[lo:hi], uint32(fine[0].Hi>>16)))
+			}
+			aligned(pos, base, t.keys[lo:end])
+			pos += int(end - lo)
+			lo = end
+		}
+	}
+	if len(fine) > 0 {
+		full(pos, fine)
+	}
+}
+
+// Equal compares sets without rebuilding the boundaries. The boundaries
+// alone determine which representation both sets use.
+func (j *Jump6) Equal(o *Jump6) bool {
+	a, b := j.bitmap, o.bitmap
+	if a == nil || b == nil {
+		return a == b && slices.Equal(j.b, o.b)
+	}
+	return a.first == b.first && slices.Equal(a.starts, b.starts) && slices.Equal(a.keys, b.keys) &&
+		slices.Equal(a.fine, b.fine)
+}
+
+// Overlaps reports whether j and o share a key.
+func (j *Jump6) Overlaps(o *Jump6) bool {
+	if j.bitmap == nil && o.bitmap == nil {
+		return Overlaps6(j.b, o.b)
+	}
+	// Probe the bitmap with the other set's ranges. If both sets have
+	// bitmaps, expand only the smaller one.
+	if j.bitmap == nil || o.bitmap != nil && j.Len() < o.Len() {
+		j, o = o, j
+	}
+	return overlapsIndexed(o.Bounds(), j.OverlapsSpan, &ops6)
+}
 
 // Contains reports whether x is in the set.
 func (j *Jump6) Contains(x U128) bool {
+	if t := j.bitmap; t != nil {
+		row := t.index16[x.Hi>>48]
+		if row < 2 {
+			return row == 1
+		}
+		return t.contains(row, x)
+	}
 	return (j.occupied == nil || j.occupied[x.Hi>>occupiedShift]) && j.Rank(x)&1 == 1
 }
 
@@ -406,6 +516,9 @@ func (j *Jump6) Contains(x U128) bool {
 // from must not be above to.
 func (j *Jump6) ContainsSpan(from, to U128) bool {
 	r := j.Rank(from)
+	if j.bitmap != nil {
+		return r&1 == 1 && j.Rank(to) == r
+	}
 	return r&1 == 1 && (r == len(j.b) || to.Compare(j.b[r]) < 0)
 }
 
@@ -414,11 +527,17 @@ func (j *Jump6) ContainsSpan(from, to U128) bool {
 // from must not be above to.
 func (j *Jump6) OverlapsSpan(from, to U128) bool {
 	r := j.Rank(from)
+	if j.bitmap != nil {
+		return r&1 == 1 || j.Rank(to) > r
+	}
 	return r&1 == 1 || (r < len(j.b) && to.Compare(j.b[r]) >= 0)
 }
 
 // Rank returns the count of boundaries at or below x.
 func (j *Jump6) Rank(x U128) int {
+	if j.bitmap != nil {
+		return j.bitmap.rank(x)
+	}
 	if len(j.b) < window {
 		return Rank6(j.b, x)
 	}

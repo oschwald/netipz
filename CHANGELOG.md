@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+- `IPSet.Contains` can take less time and the set can use less memory
+  on large routing tables where most boundaries fall on IPv4 /24s or
+  IPv6 /48s. Both bitmaps can handle a mix of public and internal
+  routes. Exporting ranges can take longer on these sets.
+- `IPSetBuilder` sorts large, unordered IPv4 batches faster at the cost
+  of 8 temporary bytes per input range.
+
 ## 0.2.0 - 2026-12-26
 
 - `FromStdIPNet` no longer returns a wrong or invalid prefix with `ok` true
