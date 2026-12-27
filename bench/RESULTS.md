@@ -5,34 +5,37 @@ netipx, `bart.Lite` and `bart.LiteFrozen` on generated IPv4 and IPv6 ranges.
 
 - netipz had the lowest median lookup time in 21 of 24 batches with a
   50% hit rate and in 12 of 24 tests with fresh random addresses.
+- On the Internet routing table, public hits took about the same time
+  with and without 10,000 internal routes per family. The original
+  table has /24-aligned IPv4 and /48-aligned IPv6 boundaries.
 - At 1 million requested ranges, netipz built each of the 4 sets in
   the least time per merged range. It used the least memory in 3 of
   those tests. LiteFrozen used less for clustered IPv4 ranges.
 - An empty set retained 24 bytes in netipx and 176 in netipz. With 10
-  ranges, netipx returned `Ranges` faster for both address families.
-  At 1,000 ranges, the faster package varied between runs.
+  and 1,000 ranges, netipx returned `Ranges` faster for both address
+  families.
 
 ## Test setup
 
-On 2026-12-26 we used Go 1.27.5 on linux/amd64 with `GOAMD64=v1`.
+On 2026-12-27 we used Go 1.27.5 on linux/amd64 with `GOAMD64=v1`.
 We tested one CPU, an Intel Core Ultra 7 265K. Times and memory figures
 are medians. Lower numbers are better.
 
-| Name       | Package and type                                   | Lookup benchmark name |
-| ---------- | -------------------------------------------------- | --------------------- |
-| netipx     | `go4.org/netipx` at `3075585bcbeb`, `IPSet`        | `impl=netipx`         |
-| netipz     | This package's exported `IPSet` and `IPSetBuilder` | `impl=public`         |
-| Lite       | `github.com/gaissmai/bart` v0.32.0, mutable `Lite` | `impl=bart`           |
-| LiteFrozen | The same version of bart, immutable `LiteFrozen`   | `impl=bart-frozen`    |
+| Name           | Package and type                                   | Lookup benchmark name |
+| -------------- | -------------------------------------------------- | --------------------- |
+| netipx         | `go4.org/netipx` at `3075585bcbeb`, `IPSet`        | `impl=netipx`         |
+| netipz         | This package's exported `IPSet` and `IPSetBuilder` | `impl=public`         |
+| Lite (mutable) | `github.com/gaissmai/bart` v0.32.1, `Lite`         | `impl=bart`           |
+| LiteFrozen     | The same version of bart, immutable `LiteFrozen`   | `impl=bart-frozen`    |
 
 For generated inputs, the benchmarks give ranges to the set builders.
 For bart, they split each range into prefixes and insert them into
-`Lite`. For LiteFrozen they also call `AggregatePersist().Freeze()`.
+`Lite`. For LiteFrozen they then call `Lite.Freeze()` directly.
 Build times include these steps. Lookup times exclude them.
 
 ## Internet routing table
 
-[iprbench at af8e8f0](https://github.com/gaissmai/iprbench/tree/af8e8f0)
+[iprbench at fdda852](https://github.com/gaissmai/iprbench/tree/fdda852)
 uses a bgp.tools snapshot of 1,342,524 routes, with 1,079,475 IPv4
 routes and 263,049 IPv6 routes. We used one performance core and
 rotated the order of the benchmarks between runs. Other cores also
@@ -40,8 +43,8 @@ ran tests during part of the measurement.
 
 ### Lookups
 
-netipz had the lower median lookup time in all 12 cases. The
-difference for IPv6 misses with Zipf queries was only 0.08 ns.
+netipz had the lower median lookup time in 10 of 12 cases.
+LiteFrozen was faster on cold and Zipf IPv6 misses.
 
 This table favors both netipz bitmaps. All IPv4 range boundaries
 fall on /24s and all IPv6 boundaries fall on /48s. The IPv4 bitmap
@@ -59,10 +62,10 @@ from bart.
 
 | Lookup    | Cold netipz | Cold LiteFrozen | Warm netipz | Warm LiteFrozen | Zipf netipz | Zipf LiteFrozen |
 | --------- | ----------: | --------------: | ----------: | --------------: | ----------: | --------------: |
-| IPv4 hit  |        3.48 |            7.16 |        2.77 |            8.10 |        3.47 |            7.41 |
-| IPv4 miss |        3.22 |            5.00 |        2.60 |            5.35 |        3.52 |            4.20 |
-| IPv6 hit  |       11.21 |           15.64 |       14.23 |           15.02 |       11.62 |           16.08 |
-| IPv6 miss |        3.40 |            3.60 |        2.43 |            3.51 |        3.29 |            3.37 |
+| IPv4 hit  |        3.42 |            4.19 |        2.77 |            4.69 |        3.17 |            4.01 |
+| IPv4 miss |        3.26 |            4.08 |        2.60 |            4.56 |        3.38 |            3.94 |
+| IPv6 hit  |       11.30 |           15.61 |       14.37 |           15.09 |       11.73 |           15.91 |
+| IPv6 miss |        3.41 |            3.17 |        2.42 |            3.46 |        3.34 |            3.05 |
 
 ### Memory and build time per input route
 
@@ -72,24 +75,45 @@ each size 3 times after garbage collection. The sample uses the first
 
 | Input routes | Merged ranges | netipz | LiteFrozen |
 | -----------: | ------------: | -----: | ---------: |
-|    1,000,000 |       238,291 |  3.504 |      3.515 |
-|    1,342,524 |       141,576 |  2.164 |      2.368 |
+|    1,000,000 |       238,291 |  3.490 |      3.515 |
+|    1,342,524 |       141,576 |  2.154 |      2.368 |
 
 The extra routes fill gaps between ranges. The full table has fewer
 merged ranges than the sample. Both libraries used about 3.5 bytes
 per input route on the sample. We also measured the full table with
 `common.HeapDelta`, using `Lite.Freeze()` for LiteFrozen.
 
-On the full table, a build took 66.39 ns per input route for netipz
-and 122.0 ns for LiteFrozen. We ran 3 builds per pass for 3 passes.
+On the full table, a build took 63.67 ns per input route for netipz
+and 129.7 ns for LiteFrozen. We ran 3 builds per pass for 3 passes.
 Builds of large, unordered IPv4 batches use 8 temporary bytes per
 input range for sorting. With `-benchmem`, the full build allocated
-124.68 MB in netipz and 67.54 MB in LiteFrozen. These totals include
+124.67 MB in netipz and 67.54 MB in LiteFrozen. These totals include
 temporary allocations.
 
 ### Adding internal routes
 
-`BenchmarkRouteMix` adds routes to the full snapshot and repeats the
+The `tier1-internal` benchmark in iprbench adds 1,000 or 10,000 routes
+**per family** to the full table. It puts IPv4 routes in 10.0.0.0/8
+and IPv6 routes in one unique local /48. The times are in ns per
+cold `Contains` call over 5 runs of 250 ms. Public hits match the
+original routes. Internal hits match the added routes.
+
+| Added per family | Lookup | Public netipz | Public LiteFrozen | Internal netipz | Internal LiteFrozen | Miss netipz | Miss LiteFrozen |
+| ---------------: | ------ | ------------: | ----------------: | --------------: | ------------------: | ----------: | --------------: |
+|            1,000 | IPv4   |          3.36 |              4.16 |            9.33 |                7.88 |        3.46 |            4.10 |
+|            1,000 | IPv6   |         11.48 |             15.69 |           11.74 |               14.57 |        3.47 |            3.34 |
+|           10,000 | IPv4   |          3.28 |              4.15 |            6.20 |                9.22 |        3.54 |            4.16 |
+|           10,000 | IPv6   |         11.35 |             15.71 |           10.94 |               15.77 |        3.44 |            3.39 |
+
+Both bitmaps stayed in use. At 10,000 added routes per family, netipz
+used a shared jump table for the IPv4 /16s with finer boundaries.
+This reduced lookup time for internal IPv4 hits. The IPv6 bitmap
+stores offsets only for /16s with boundaries, so the gap between
+public and internal routes costs no extra space for offsets.
+
+### Adding routes to one family at a time
+
+Our local `BenchmarkRouteMix` adds routes to the snapshot and repeats the
 original cold hits for that address family. It also times 1,048,576
 hits on the added routes. Each query uses the first address of a
 randomly chosen prefix. The two rows without added routes share one
@@ -97,11 +121,11 @@ build. The times are medians of 5 runs of 150 ms.
 
 | Routes added                 | Original hits, ns | Internal hits, ns | Build, ns/route | Retained B/route |
 | ---------------------------- | ----------------: | ----------------: | --------------: | ---------------: |
-| None, IPv4 hits              |              3.37 |                   |           74.87 |            2.164 |
-| 1,000 prefixes in 10.0.0.0/8 |              3.18 |              9.34 |           85.67 |            2.177 |
-| None, IPv6 hits              |             10.83 |                   |           74.87 |            2.164 |
-| 1,000 /64s in fd12:3456::/32 |             10.82 |             10.71 |           89.06 |            2.197 |
-| fd00::/8                     |             10.86 |                   |           83.82 |            2.331 |
+| None, IPv4 hits              |              3.21 |                   |           67.19 |            2.154 |
+| 1,000 prefixes in 10.0.0.0/8 |              3.27 |              9.05 |           71.64 |            2.167 |
+| None, IPv6 hits              |             10.87 |                   |           67.19 |            2.154 |
+| 1,000 /64s in fd12:3456::/32 |             10.94 |             11.59 |           74.70 |            2.187 |
+| fd00::/8                     |             11.01 |                   |           69.22 |            2.161 |
 
 The IPv4 mix follows [issue #12](https://github.com/oschwald/netipz/issues/12).
 It adds 300 hosts, 300 links, 200 smaller subnets and 200 /24s.
@@ -111,7 +135,7 @@ a jump table for that family instead.
 
 ### Exporting ranges
 
-On the full table, `IPSet.Ranges` took 1.83 ms to return 141,576
+On the full table, `IPSet.Ranges` took 1.95 ms to return 141,576
 ranges. It made one allocation of 6,799,360 bytes for the result.
 The median covers 7 runs of 500 ms. netipz converts the compact keys
 directly into ranges. `Prefixes` and builder operations that read a set
@@ -144,32 +168,32 @@ random order. Each address has a 50% chance of a hit. About half the
 misses fall just past a range. All lookup tables give ns per
 `Contains` call.
 
-| Input                   | netipx | netipz |   Lite | LiteFrozen |
-| ----------------------- | -----: | -----: | -----: | ---------: |
-| IPv4 Singles, 1,000     |  60.60 |   4.86 |   8.42 |       8.62 |
-| IPv4 Singles, 100,000   | 116.50 |   5.74 |  29.72 |      16.46 |
-| IPv4 Singles, 1M        | 270.60 |  12.15 |  86.19 |      48.22 |
-| IPv4 BGP, 1,000         |  61.24 |   4.58 |   8.44 |       8.63 |
-| IPv4 BGP, 100,000       | 118.50 |   5.64 |  22.10 |       7.12 |
-| IPv4 BGP, 1M            | 269.20 |   3.22 |  34.50 |       5.79 |
-| IPv4 Unaligned, 1,000   |  61.75 |   4.64 |  19.06 |      11.76 |
-| IPv4 Unaligned, 100,000 | 118.70 |   5.87 |  57.00 |      17.92 |
-| IPv4 Unaligned, 1M      | 289.60 |  13.56 | 113.50 |      27.69 |
-| IPv4 Clustered, 1,000   |  58.75 |   8.15 |  15.24 |       6.88 |
-| IPv4 Clustered, 100,000 | 114.90 |  10.35 |  21.29 |       8.46 |
-| IPv4 Clustered, 1M      | 255.10 |  21.88 |  45.02 |      13.29 |
-| IPv6 Singles, 1,000     |  61.79 |   6.83 |   9.08 |       9.67 |
-| IPv6 Singles, 100,000   | 119.20 |  11.35 |  24.67 |      13.77 |
-| IPv6 Singles, 1M        | 285.60 |  27.99 | 126.90 |      50.29 |
-| IPv6 BGP, 1,000         |  59.10 |   6.83 |   9.02 |       9.60 |
-| IPv6 BGP, 100,000       | 115.00 |  11.28 |  25.03 |      13.73 |
-| IPv6 BGP, 1M            | 283.50 |  28.60 | 121.20 |      42.23 |
-| IPv6 Unaligned, 1,000   |  61.61 |   6.56 |  20.64 |      12.31 |
-| IPv6 Unaligned, 100,000 | 119.10 |  11.34 | 112.00 |      40.96 |
-| IPv6 Unaligned, 1M      | 280.40 |  24.91 | 219.60 |     119.00 |
-| IPv6 Clustered, 1,000   |  59.71 |  13.85 |  23.86 |      15.70 |
-| IPv6 Clustered, 100,000 | 116.30 |  20.75 |  90.85 |      35.91 |
-| IPv6 Clustered, 1M      | 261.90 |  37.05 | 278.80 |     158.90 |
+| Input                   | netipx | netipz | Lite (mutable) | LiteFrozen |
+| ----------------------- | -----: | -----: | -------------: | ---------: |
+| IPv4 Singles, 1,000     |  59.81 |   4.80 |           8.37 |       8.53 |
+| IPv4 Singles, 100,000   | 116.20 |   5.58 |          28.85 |      16.48 |
+| IPv4 Singles, 1M        | 278.20 |  12.44 |         102.40 |      40.90 |
+| IPv4 BGP, 1,000         |  60.78 |   4.43 |           8.42 |       8.55 |
+| IPv4 BGP, 100,000       | 118.00 |   5.54 |          22.17 |       6.74 |
+| IPv4 BGP, 1M            | 269.30 |   3.21 |          34.37 |       5.82 |
+| IPv4 Unaligned, 1,000   |  61.36 |   4.45 |          19.04 |      10.19 |
+| IPv4 Unaligned, 100,000 | 119.20 |   5.77 |          59.39 |      17.86 |
+| IPv4 Unaligned, 1M      | 293.80 |  13.88 |         110.70 |      27.11 |
+| IPv4 Clustered, 1,000   |  57.72 |   8.18 |          15.20 |       7.02 |
+| IPv4 Clustered, 100,000 | 114.30 |  10.25 |          21.29 |       8.68 |
+| IPv4 Clustered, 1M      | 275.00 |  22.36 |          45.90 |      14.04 |
+| IPv6 Singles, 1,000     |  61.37 |   6.80 |           9.08 |       9.53 |
+| IPv6 Singles, 100,000   | 118.80 |  11.44 |          24.72 |      13.70 |
+| IPv6 Singles, 1M        | 278.00 |  23.87 |         122.00 |      47.61 |
+| IPv6 BGP, 1,000         |  58.51 |   6.85 |           8.97 |       9.44 |
+| IPv6 BGP, 100,000       | 116.10 |  11.54 |          24.70 |      13.83 |
+| IPv6 BGP, 1M            | 305.30 |  30.52 |         120.10 |      47.34 |
+| IPv6 Unaligned, 1,000   |  61.03 |   6.59 |          20.63 |      12.25 |
+| IPv6 Unaligned, 100,000 | 118.80 |  11.37 |         134.80 |      49.21 |
+| IPv6 Unaligned, 1M      | 287.30 |  26.79 |         241.40 |     148.50 |
+| IPv6 Clustered, 1,000   |  59.03 |  13.91 |          23.96 |      15.63 |
+| IPv6 Clustered, 100,000 | 116.00 |  20.50 |          93.79 |      36.70 |
+| IPv6 Clustered, 1M      | 258.50 |  41.31 |         278.20 |     182.90 |
 
 ### A new random address on each lookup
 
@@ -181,36 +205,36 @@ of IPv6 queries hit the set.
 netipz had the lowest median lookup time in 12 cases, LiteFrozen in 10
 and Lite in 2.
 
-| Input                   | netipx | netipz |  Lite | LiteFrozen |
-| ----------------------- | -----: | -----: | ----: | ---------: |
-| IPv4 Singles, 1,000     |  57.49 |   3.55 |  4.06 |       4.25 |
-| IPv4 Singles, 100,000   | 115.40 |   4.90 | 16.58 |      10.45 |
-| IPv4 Singles, 1M        | 270.40 |  12.20 | 31.82 |      17.15 |
-| IPv4 BGP, 1,000         |  56.94 |   3.39 |  3.93 |       4.12 |
-| IPv4 BGP, 100,000       | 115.60 |   4.91 | 16.38 |      10.08 |
-| IPv4 BGP, 1M            | 259.90 |   3.27 | 21.12 |       5.83 |
-| IPv4 Unaligned, 1,000   |  57.11 |   3.50 |  4.54 |       2.42 |
-| IPv4 Unaligned, 100,000 | 115.90 |   5.03 | 25.22 |      11.27 |
-| IPv4 Unaligned, 1M      | 283.40 |  13.86 | 50.49 |      21.04 |
-| IPv4 Clustered, 1,000   |  41.29 |   2.93 |  5.60 |       2.53 |
-| IPv4 Clustered, 100,000 |  86.76 |   3.67 |  6.16 |       3.93 |
-| IPv4 Clustered, 1M      | 125.60 |   7.79 | 23.34 |      11.46 |
-| IPv6 Singles, 1,000     |  56.21 |   5.40 |  4.72 |       4.95 |
-| IPv6 Singles, 100,000   | 114.20 |  10.19 | 11.59 |       5.63 |
-| IPv6 Singles, 1M        | 270.00 |  39.27 | 60.13 |      37.81 |
-| IPv6 BGP, 1,000         |  55.19 |   5.35 |  4.68 |       4.93 |
-| IPv6 BGP, 100,000       | 113.80 |  10.19 | 11.00 |       5.49 |
-| IPv6 BGP, 1M            | 276.00 |  44.81 | 61.91 |      39.10 |
-| IPv6 Unaligned, 1,000   |  56.05 |   5.29 |  4.85 |       3.24 |
-| IPv6 Unaligned, 100,000 | 113.50 |  10.14 | 14.91 |       8.21 |
-| IPv6 Unaligned, 1M      | 266.30 |  38.02 | 65.72 |      36.44 |
-| IPv6 Clustered, 1,000   |  41.39 |   4.67 |  5.43 |       2.72 |
-| IPv6 Clustered, 100,000 |  84.48 |   4.35 | 14.01 |       9.70 |
-| IPv6 Clustered, 1M      | 118.20 |   7.96 | 24.51 |       8.24 |
+| Input                   | netipx | netipz | Lite (mutable) | LiteFrozen |
+| ----------------------- | -----: | -----: | -------------: | ---------: |
+| IPv4 Singles, 1,000     |  56.44 |   3.50 |           4.04 |       4.23 |
+| IPv4 Singles, 100,000   | 115.30 |   4.87 |          16.61 |       7.93 |
+| IPv4 Singles, 1M        | 283.90 |  14.00 |          33.12 |      15.71 |
+| IPv4 BGP, 1,000         |  56.34 |   3.36 |           3.94 |       4.11 |
+| IPv4 BGP, 100,000       | 115.50 |   4.92 |          17.14 |       7.45 |
+| IPv4 BGP, 1M            | 257.80 |   3.26 |          24.56 |       6.02 |
+| IPv4 Unaligned, 1,000   |  56.46 |   3.44 |           4.54 |       3.14 |
+| IPv4 Unaligned, 100,000 | 115.90 |   4.90 |          23.24 |       9.61 |
+| IPv4 Unaligned, 1M      | 293.70 |  13.69 |          56.48 |      24.55 |
+| IPv4 Clustered, 1,000   |  41.34 |   2.93 |           5.66 |       3.30 |
+| IPv4 Clustered, 100,000 |  86.53 |   3.70 |           6.16 |       4.37 |
+| IPv4 Clustered, 1M      | 125.70 |   7.91 |          23.42 |       9.54 |
+| IPv6 Singles, 1,000     |  55.20 |   5.36 |           4.70 |       4.98 |
+| IPv6 Singles, 100,000   | 113.10 |  10.24 |          10.65 |       5.66 |
+| IPv6 Singles, 1M        | 265.70 |  41.17 |          59.59 |      38.83 |
+| IPv6 BGP, 1,000         |  54.74 |   5.36 |           4.69 |       4.98 |
+| IPv6 BGP, 100,000       | 112.50 |  10.15 |          11.07 |       5.54 |
+| IPv6 BGP, 1M            | 286.50 |  39.86 |          61.89 |      39.28 |
+| IPv6 Unaligned, 1,000   |  55.11 |   5.33 |           4.83 |       3.17 |
+| IPv6 Unaligned, 100,000 | 113.70 |  10.33 |          16.56 |       8.18 |
+| IPv6 Unaligned, 1M      | 285.70 |  40.18 |          79.48 |      40.06 |
+| IPv6 Clustered, 1,000   |  41.09 |   4.62 |           5.40 |       2.72 |
+| IPv6 Clustered, 100,000 |  84.57 |   4.37 |          14.02 |       9.65 |
+| IPv6 Clustered, 1M      | 118.20 |   8.16 |          23.62 |       7.76 |
 
-At 100,000 IPv6 BGP prefixes, a random lookup took 5.49 ns with
-LiteFrozen and 10.19 ns with netipz. With half hits on the same set,
-netipz took 11.28 ns and LiteFrozen took 13.73 ns.
+At 100,000 IPv6 BGP prefixes, a random lookup took 5.54 ns with
+LiteFrozen and 10.15 ns with netipz. With half hits on the same set,
+netipz took 11.54 ns and LiteFrozen took 13.83 ns.
 
 ### One lookup at a time
 
@@ -218,18 +242,18 @@ netipz took 11.28 ns and LiteFrozen took 13.73 ns.
 as the first batch. Each result determines the index of the next query,
 so the CPU cannot overlap lookups.
 
-| Input         | netipx | netipz |   Lite | LiteFrozen |
-| ------------- | -----: | -----: | -----: | ---------: |
-| IPv4, 1,000   |  62.30 |   8.99 |  16.04 |      16.62 |
-| IPv4, 100,000 | 119.00 |  15.71 |  26.93 |      20.51 |
-| IPv4, 1M      | 268.20 |  14.14 |  33.47 |      22.40 |
-| IPv6, 1,000   |  60.55 |  11.76 |  16.04 |      17.16 |
-| IPv6, 100,000 | 117.10 |  25.55 |  51.02 |      30.93 |
-| IPv6, 1M      | 275.20 |  84.57 | 237.10 |     150.80 |
+| Input         | netipx | netipz | Lite (mutable) | LiteFrozen |
+| ------------- | -----: | -----: | -------------: | ---------: |
+| IPv4, 1,000   |  61.78 |   8.87 |          16.07 |      16.60 |
+| IPv4, 100,000 | 119.00 |  15.51 |          27.03 |      20.54 |
+| IPv4, 1M      | 261.80 |  14.36 |          34.87 |      22.46 |
+| IPv6, 1,000   |  59.72 |  11.70 |          16.00 |      17.16 |
+| IPv6, 100,000 | 116.30 |  25.46 |          50.03 |      31.44 |
+| IPv6, 1M      | 279.20 | 122.90 |         239.50 |     158.80 |
 
-On the 1M IPv4 set, a lookup in netipz took 14.14 ns in this test
-and 3.22 ns in the batch. On the 1M IPv6 set the times were
-84.57 ns and 28.60 ns.
+On the 1M IPv4 set, a lookup in netipz took 14.36 ns in this test
+and 3.21 ns in the batch. On the 1M IPv6 set the times were
+122.90 ns and 30.52 ns.
 
 ### Small sets
 
@@ -237,30 +261,30 @@ and 3.22 ns in the batch. On the 1M IPv6 set the times were
 Lite had the lowest median for 4 IPv6 prefixes. netipz had the lowest
 median for the other 9 inputs.
 
-| Input     | netipx | netipz | Lite | LiteFrozen |
-| --------- | -----: | -----: | ---: | ---------: |
-| IPv4, 1   |   9.72 |   2.34 | 5.26 |       5.52 |
-| IPv4, 4   |  17.67 |   3.87 | 5.24 |       5.55 |
-| IPv4, 16  |  27.12 |   2.83 | 6.25 |       6.58 |
-| IPv4, 64  |  36.65 |   3.15 | 6.31 |       6.67 |
-| IPv4, 256 |  46.61 |   3.07 | 9.22 |       9.52 |
-| IPv6, 1   |  10.41 |   3.70 | 5.40 |       5.82 |
-| IPv6, 4   |  17.47 |   7.14 | 5.27 |       5.72 |
-| IPv6, 16  |  25.48 |   6.65 | 9.18 |       9.81 |
-| IPv6, 64  |  35.00 |   5.76 | 8.64 |       9.39 |
-| IPv6, 256 |  45.48 |   4.86 | 7.99 |       8.84 |
+| Input     | netipx | netipz | Lite (mutable) | LiteFrozen |
+| --------- | -----: | -----: | -------------: | ---------: |
+| IPv4, 1   |   9.67 |   2.34 |           5.25 |       5.56 |
+| IPv4, 4   |  17.57 |   3.84 |           5.23 |       5.55 |
+| IPv4, 16  |  26.99 |   2.83 |           6.23 |       6.52 |
+| IPv4, 64  |  36.48 |   3.14 |           6.28 |       6.57 |
+| IPv4, 256 |  46.70 |   3.05 |           9.16 |       9.60 |
+| IPv6, 1   |  10.33 |   3.69 |           5.40 |       5.78 |
+| IPv6, 4   |  17.66 |   7.13 |           5.31 |       5.72 |
+| IPv6, 16  |  25.50 |   6.68 |           9.19 |       9.67 |
+| IPv6, 64  |  35.04 |   5.73 |           8.66 |       9.23 |
+| IPv6, 256 |  45.26 |   4.82 |           7.95 |       8.68 |
 
 ### Efficiency cores
 
 We repeated the BGP batch with half hits on 2 efficiency cores of the
 same CPU.
 
-| Input           | netipx | netipz |   Lite | LiteFrozen |
-| --------------- | -----: | -----: | -----: | ---------: |
-| IPv4 BGP, 1,000 |  87.71 |   6.62 |  17.59 |      16.13 |
-| IPv4 BGP, 1M    | 332.80 |   3.86 | 130.30 |      23.67 |
-| IPv6 BGP, 1,000 |  81.21 |   9.86 |  16.61 |      15.46 |
-| IPv6 BGP, 1M    | 333.10 |  42.84 | 262.50 |     246.60 |
+| Input           | netipx | netipz | Lite (mutable) | LiteFrozen |
+| --------------- | -----: | -----: | -------------: | ---------: |
+| IPv4 BGP, 1,000 |  87.57 |   6.60 |          17.62 |      16.12 |
+| IPv4 BGP, 1M    | 355.60 |   3.77 |         105.50 |      23.60 |
+| IPv6 BGP, 1,000 |  80.64 |   9.90 |          16.59 |      15.39 |
+| IPv6 BGP, 1M    | 334.20 |  27.53 |         268.10 |     196.90 |
 
 ### Memory and build time per merged range
 
@@ -274,23 +298,23 @@ The first table gives retained heap bytes per merged range after
 garbage collection. It includes the lookup function and the finished
 set. It excludes temporary allocations during the build.
 
-| Input                 | netipx | netipz |  Lite | LiteFrozen |
-| --------------------- | -----: | -----: | ----: | ---------: |
-| IPv4 BGP, 1M          |   48.0 |    4.9 |  32.2 |        6.5 |
-| IPv6 BGP, 1M          |   48.0 |   36.2 |  75.5 |       40.0 |
-| IPv4 Clustered, 1M    |   48.0 |   18.6 |  57.4 |       17.1 |
-| IPv6 Clustered, 1,000 |   49.2 |   45.8 | 235.7 |      380.7 |
-| IPv6 Clustered, 1M    |   48.0 |   40.6 | 233.6 |      117.8 |
+| Input                 | netipx | netipz | Lite (mutable) | LiteFrozen |
+| --------------------- | -----: | -----: | -------------: | ---------: |
+| IPv4 BGP, 1M          |   48.0 |    4.9 |           32.2 |        6.5 |
+| IPv6 BGP, 1M          |   48.0 |   36.2 |           75.5 |       40.0 |
+| IPv4 Clustered, 1M    |   48.0 |   18.6 |           57.4 |       17.1 |
+| IPv6 Clustered, 1,000 |   49.2 |   45.8 |          235.7 |      380.7 |
+| IPv6 Clustered, 1M    |   48.0 |   40.6 |          233.6 |      117.8 |
 
 The second table gives build time in ns per merged range.
 
-| Input                 | netipx | netipz |  Lite | LiteFrozen |
-| --------------------- | -----: | -----: | ----: | ---------: |
-| IPv4 BGP, 1M          |  373.1 |   43.6 | 189.2 |      225.4 |
-| IPv6 BGP, 1M          |  329.1 |  185.1 | 220.7 |      429.1 |
-| IPv4 Clustered, 1M    |  402.2 |   47.6 | 349.6 |      495.1 |
-| IPv6 Clustered, 1,000 |  141.1 |   89.1 | 281.1 |      750.5 |
-| IPv6 Clustered, 1M    |  366.0 |  183.0 | 604.2 |    1,544.0 |
+| Input                 | netipx | netipz | Lite (mutable) | LiteFrozen |
+| --------------------- | -----: | -----: | -------------: | ---------: |
+| IPv4 BGP, 1M          |  358.8 |   39.5 |          148.5 |      161.9 |
+| IPv6 BGP, 1M          |  343.0 |  181.1 |          220.4 |      328.8 |
+| IPv4 Clustered, 1M    |  378.8 |   45.8 |          332.1 |      402.4 |
+| IPv6 Clustered, 1,000 |  136.9 |   85.8 |          263.7 |      499.4 |
+| IPv6 Clustered, 1M    |  362.9 |  183.0 |          595.0 |    1,333.0 |
 
 An empty set retained 176 bytes in netipz and 24 bytes in netipx.
 `BenchmarkEmptySet` keeps 100,000 empty sets live across garbage
@@ -306,23 +330,23 @@ builder, the timer stops while the benchmark clones it.
 
 | Operation                                           | Input |       netipx |    netipz |
 | --------------------------------------------------- | ----: | -----------: | --------: |
-| Add 1,000 small sets and build, total               | 1,000 |      2.67 ms |  0.844 ms |
-| Add 1,000 small sets and build, total               |    1M |    415.10 ms |  11.79 ms |
-| Add one address and rebuild, total                  | 1,000 |     0.028 ms |  0.009 ms |
-| Add one address and rebuild, total                  |    1M |     52.74 ms |   8.78 ms |
-| Alternate 50 adds and 50 removes, then build, total |    1M |  2,666.00 ms | 518.00 ms |
-| Union, per range                                    |    1M |    599.30 ns |  33.19 ns |
-| Intersection, per range                             |    1M |    408.50 ns |  28.21 ns |
-| Subtraction, per range                              |    1M |    238.60 ns |  35.11 ns |
-| `Overlaps` on disjoint sets, per range              | 1,000 | 11,366.00 ns |  17.23 ns |
-| `ContainsPrefix`, per query                         |    1M |      4.12 ms |   6.15 ns |
-| `OverlapsPrefix`, per query                         |    1M |      7.67 ms |   5.24 ns |
-| `Ranges`, IPv4, per range                           | 1,000 |      8.27 ns |   8.60 ns |
-| `Ranges`, IPv4, per range                           |    1M |     18.27 ns |   8.09 ns |
-| `Ranges`, IPv6, per range                           | 1,000 |     10.79 ns |   9.52 ns |
-| `Ranges`, IPv6, per range                           |    1M |     13.32 ns |   9.56 ns |
-| `Prefixes`, IPv4, per range                         |    1M |     59.66 ns |  25.14 ns |
-| `Prefixes`, IPv6, per range                         |    1M |     58.09 ns |  23.38 ns |
+| Add 1,000 small sets and build, total               | 1,000 |      2.60 ms |  0.848 ms |
+| Add 1,000 small sets and build, total               |    1M |    411.10 ms |  11.89 ms |
+| Add one address and rebuild, total                  | 1,000 |     0.027 ms |  0.009 ms |
+| Add one address and rebuild, total                  |    1M |     57.20 ms |   8.58 ms |
+| Alternate 50 adds and 50 removes, then build, total |    1M |  2,618.00 ms | 517.60 ms |
+| Union, per range                                    |    1M |    566.10 ns |  32.97 ns |
+| Intersection, per range                             |    1M |    405.70 ns |  28.03 ns |
+| Subtraction, per range                              |    1M |    222.40 ns |  34.29 ns |
+| `Overlaps` on disjoint sets, per range              | 1,000 | 11,401.00 ns |  17.01 ns |
+| `ContainsPrefix`, per query                         |    1M |      4.27 ms |   6.15 ns |
+| `OverlapsPrefix`, per query                         |    1M |      7.75 ms |   5.22 ns |
+| `Ranges`, IPv4, per range                           | 1,000 |      6.66 ns |   9.94 ns |
+| `Ranges`, IPv4, per range                           |    1M |     13.20 ns |   8.47 ns |
+| `Ranges`, IPv6, per range                           | 1,000 |      7.36 ns |   9.96 ns |
+| `Ranges`, IPv6, per range                           |    1M |     13.18 ns |   9.26 ns |
+| `Prefixes`, IPv4, per range                         |    1M |     59.25 ns |  19.71 ns |
+| `Prefixes`, IPv6, per range                         |    1M |     62.43 ns |  25.40 ns |
 
 The prefix benchmarks use 4,096 queries per batch. netipx scans ranges
 for these queries. netipz checks the bitmap or compares boundary counts
@@ -342,31 +366,27 @@ needs many. The `ContainsRange` queries hit in sets of 1,000 ranges.
 
 | Call                           |   netipx | netipz |
 | ------------------------------ | -------: | -----: |
-| `AddrNext`, IPv6               |    13.37 |   1.56 |
-| `AddrPrior`, IPv6              |    13.36 |   1.36 |
-| `RangeOfPrefix`, IPv4          |    17.09 |   4.99 |
-| `PrefixLastIP`, IPv4           |     7.01 |   2.44 |
-| `IPRange.Prefix`, IPv4         |    19.85 |   6.46 |
-| `IPRange.AppendPrefixes`, IPv4 |   401.90 | 155.90 |
-| `IPRange.String`, IPv4         |   119.20 |  24.05 |
-| `IPRange.IsValid`, IPv4        |     4.29 |   3.30 |
-| `ParseIPRange`, IPv4           |    24.83 |  26.16 |
-| `ParseIPRange`, IPv6           |    68.23 |  69.22 |
-| `IPSet.ContainsRange`, IPv4    | 3,663.00 |  10.20 |
-| `IPSet.ContainsRange`, IPv6    |   263.70 |  10.26 |
+| `AddrNext`, IPv6               |    13.35 |   1.56 |
+| `AddrPrior`, IPv6              |    13.33 |   1.36 |
+| `RangeOfPrefix`, IPv4          |    17.05 |   4.93 |
+| `PrefixLastIP`, IPv4           |     7.00 |   2.42 |
+| `IPRange.Prefix`, IPv4         |    19.79 |   6.43 |
+| `IPRange.AppendPrefixes`, IPv4 |   407.90 | 156.00 |
+| `IPRange.String`, IPv4         |   120.30 |  23.90 |
+| `IPRange.IsValid`, IPv4        |     4.28 |   3.31 |
+| `ParseIPRange`, IPv4           |    24.97 |  26.39 |
+| `ParseIPRange`, IPv6           |    69.01 |  69.30 |
+| `IPSet.ContainsRange`, IPv4    | 3,654.00 |  10.28 |
+| `IPSet.ContainsRange`, IPv6    |   262.40 |   9.96 |
 
 ### Exporting 1,000 generated ranges
 
 `BenchmarkAPI` and `BenchmarkOps` use the same BGP ranges and seed.
 The first reports time per call and the second reports time per
-stored range. When the benchmarks ran concurrently, netipz had the
-lower median time per call for IPv4 and netipx for IPv6. The
-[`BenchmarkOps` table](#builder-and-set-operations) shows the reverse.
+stored range. Both measured lower medians for netipx on IPv4 and IPv6.
 
-We repeated just these tests on the same pair of cores for 7 runs
-of 300 ms each. Both benchmarks then favored netipz for IPv4 and
-netipx for IPv6. The change in the `BenchmarkOps` results shows how
-sensitive this comparison is to the test conditions.
+We repeated the tests on the same pair of cores for 7 runs of
+300 ms each. The order stayed the same.
 
 ### Nested jump tables
 
@@ -379,12 +399,12 @@ Times are in ns per lookup. Memory is in bytes per stored range.
 
 | Input         | netipx ns | netipz ns | netipx bytes | netipz bytes |
 | ------------- | --------: | --------: | -----------: | -----------: |
-| IPv4, 100     |      38.7 |      19.8 |         51.0 |         33.9 |
-| IPv4, 1,000   |      60.5 |       7.9 |         49.4 |         23.9 |
-| IPv6, 100     |      39.0 |      25.8 |         51.0 |         57.1 |
-| IPv6, 1,000   |      61.6 |      33.5 |         49.4 |         48.5 |
-| IPv6, 100,000 |     118.3 |     100.8 |         48.0 |         48.7 |
-| IPv6, 1M      |     308.0 |     231.3 |         48.0 |         45.0 |
+| IPv4, 100     |      39.1 |      19.8 |         51.0 |         33.9 |
+| IPv4, 1,000   |      59.9 |       7.9 |         49.4 |         23.9 |
+| IPv6, 100     |      40.1 |      25.9 |         51.0 |         57.1 |
+| IPv6, 1,000   |      62.8 |      33.6 |         49.4 |         48.5 |
+| IPv6, 100,000 |     118.7 |      97.9 |         48.0 |         48.7 |
+| IPv6, 1M      |     273.0 |     216.2 |         48.0 |         45.0 |
 
 netipz used more memory per range than netipx on the IPv6 sets of
 100 and 100,000 addresses. This input exercises the limit on table
@@ -451,28 +471,35 @@ taskset -c 4-5 /tmp/netipz-bench.test -test.run '^$' \
 
 ### Run iprbench
 
-In the iprbench checkout at `af8e8f0`, set `NETIPZ` to the absolute
+In the iprbench checkout at `fdda852`, set `NETIPZ` to the absolute
 path of the netipz checkout. Use the same Go version as above.
 [`check_routes.go`](check_routes.go) prints the route and range counts
 and retained bytes per route. It also compares the aggregated
-prefixes and checks every cold probe.
+prefixes and checks the cold probes on the original table. These
+commands group runs by package. We rotated the order between runs.
 
 ```sh
 set -e
 export GOAMD64=v1 GOMAXPROCS=1
-go mod edit -replace "github.com/oschwald/netipz=$NETIPZ"
+work=$(mktemp -d)
+cp go.mod go.sum "$work/"
+export GOFLAGS="-modfile=$work/go.mod"
+go mod edit -modfile="$work/go.mod" -replace "github.com/oschwald/netipz=$NETIPZ"
 for pass in 1 2 3; do
-    taskset -c 6 go run "$NETIPZ/bench/check_routes.go"
+    taskset -c 4 go run "$NETIPZ/bench/check_routes.go"
 done
 run_route_benchmark() {
     taskset -c 6 go test -p 1 -cpu=1 -benchmem -run '^$' -bench "$1" \
         -count="$2" -benchtime="$3" ./netipz ./litefrozen
 }
-run_route_benchmark '^BenchmarkContains$/./^data=tier1$' 5 250ms
+original='^BenchmarkContains$/./^data=tier1$'
+mixed='^BenchmarkContains$/./^data=tier1-internal$/^n=(1k|10k)$/././^mode=cold$'
+run_route_benchmark "$original|$mixed" 5 250ms
 run_route_benchmark '^BenchmarkBuild$/./^data=tier1$' 3 3x
 run_route_benchmark '^BenchmarkSize$/./^data=tier1$/./^n=1M$' 3 1x
-taskset -c 4 go test -cpu=1 -bench '^BenchmarkRouteMix$' -benchmem \
-    -count=5 -benchtime=150ms "$NETIPZ/bench/route_ranges_test.go"
-taskset -c 6 go test -cpu=1 -bench '^BenchmarkRouteRanges$' -benchmem \
-    -count=7 -benchtime=500ms "$NETIPZ/bench/route_ranges_test.go"
+go test -c -o "$work/routes.test" "$NETIPZ/bench/route_ranges_test.go"
+taskset -c 4 "$work/routes.test" -test.bench '^BenchmarkRouteMix$' \
+    -test.benchmem -test.count=5 -test.benchtime=150ms
+taskset -c 4 "$work/routes.test" -test.bench '^BenchmarkRouteRanges$' \
+    -test.benchmem -test.count=7 -test.benchtime=500ms
 ```
