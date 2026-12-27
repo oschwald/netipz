@@ -70,8 +70,8 @@ netipz uses the regular jump table.
 
 On the [Internet routing table](bench/RESULTS.md#adding-internal-routes),
 adding 10,000 internal routes per family kept both bitmaps. Cold public
-hits took 3.28 ns for IPv4 and 11.35 ns for IPv6. Internal hits took
-6.20 ns and 10.94 ns, respectively.
+hits took 3.20 ns for IPv4 and 11.26 ns for IPv6. Internal hits took
+6.11 ns and 10.40 ns, respectively.
 
 The table shows median ns per `Contains` call in 3 runs on an Intel
 Core Ultra 7 265K. Each lookup uses a new random address. The generator

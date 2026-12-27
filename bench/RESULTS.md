@@ -43,8 +43,8 @@ ran tests during part of the measurement.
 
 ### Lookups
 
-netipz had the lower median lookup time in 10 of 12 cases.
-LiteFrozen was faster on cold and Zipf IPv6 misses.
+netipz had the lower median lookup time in 11 of 12 cases.
+LiteFrozen was faster on Zipf IPv6 misses.
 
 This table favors both netipz bitmaps. All IPv4 range boundaries
 fall on /24s and all IPv6 boundaries fall on /48s. The IPv4 bitmap
@@ -62,10 +62,10 @@ from bart.
 
 | Lookup    | Cold netipz | Cold LiteFrozen | Warm netipz | Warm LiteFrozen | Zipf netipz | Zipf LiteFrozen |
 | --------- | ----------: | --------------: | ----------: | --------------: | ----------: | --------------: |
-| IPv4 hit  |        3.42 |            4.19 |        2.77 |            4.69 |        3.17 |            4.01 |
-| IPv4 miss |        3.26 |            4.08 |        2.60 |            4.56 |        3.38 |            3.94 |
-| IPv6 hit  |       11.30 |           15.61 |       14.37 |           15.09 |       11.73 |           15.91 |
-| IPv6 miss |        3.41 |            3.17 |        2.42 |            3.46 |        3.34 |            3.05 |
+| IPv4 hit  |        3.17 |            4.12 |        2.71 |            4.63 |        3.08 |            3.93 |
+| IPv4 miss |        2.94 |            4.02 |        2.53 |            4.53 |        2.96 |            3.85 |
+| IPv6 hit  |       11.06 |           15.42 |       11.46 |           14.76 |       11.38 |           15.93 |
+| IPv6 miss |        2.89 |            3.19 |        2.38 |            3.45 |        3.16 |            3.04 |
 
 ### Memory and build time per input route
 
@@ -83,8 +83,8 @@ merged ranges than the sample. Both libraries used about 3.5 bytes
 per input route on the sample. We also measured the full table with
 `common.HeapDelta`, using `Lite.Freeze()` for LiteFrozen.
 
-On the full table, a build took 63.67 ns per input route for netipz
-and 129.7 ns for LiteFrozen. We ran 3 builds per pass for 3 passes.
+On the full table, a build took 62.71 ns per input route for netipz
+and 116.2 ns for LiteFrozen. We ran 3 builds per pass for 3 passes.
 Builds of large, unordered IPv4 batches use 8 temporary bytes per
 input range for sorting. With `-benchmem`, the full build allocated
 124.67 MB in netipz and 67.54 MB in LiteFrozen. These totals include
@@ -100,16 +100,17 @@ original routes. Internal hits match the added routes.
 
 | Added per family | Lookup | Public netipz | Public LiteFrozen | Internal netipz | Internal LiteFrozen | Miss netipz | Miss LiteFrozen |
 | ---------------: | ------ | ------------: | ----------------: | --------------: | ------------------: | ----------: | --------------: |
-|            1,000 | IPv4   |          3.36 |              4.16 |            9.33 |                7.88 |        3.46 |            4.10 |
-|            1,000 | IPv6   |         11.48 |             15.69 |           11.74 |               14.57 |        3.47 |            3.34 |
-|           10,000 | IPv4   |          3.28 |              4.15 |            6.20 |                9.22 |        3.54 |            4.16 |
-|           10,000 | IPv6   |         11.35 |             15.71 |           10.94 |               15.77 |        3.44 |            3.39 |
+|            1,000 | IPv4   |          3.17 |              4.09 |            9.13 |                7.80 |        3.13 |            4.01 |
+|            1,000 | IPv6   |         11.26 |             15.49 |           10.94 |               14.32 |        3.20 |            3.36 |
+|           10,000 | IPv4   |          3.20 |              4.04 |            6.11 |                8.95 |        3.29 |            4.01 |
+|           10,000 | IPv6   |         11.26 |             15.32 |           10.40 |               15.27 |        3.18 |            2.94 |
 
 Both bitmaps stayed in use. At 10,000 added routes per family, netipz
 used a shared jump table for the IPv4 /16s with finer boundaries.
-This reduced lookup time for internal IPv4 hits. The IPv6 bitmap
-stores offsets only for /16s with boundaries, so the gap between
-public and internal routes costs no extra space for offsets.
+The IPv6 bitmap stores offsets only for /16s with boundaries. For a
+/32 with finer routes, it also stores two offsets into the list of
+/48 boundaries. A lookup skips that search if the /32 has no interior
+/48 boundaries or the address falls outside them.
 
 ### Adding routes to one family at a time
 
@@ -121,11 +122,11 @@ build. The times are medians of 5 runs of 150 ms.
 
 | Routes added                 | Original hits, ns | Internal hits, ns | Build, ns/route | Retained B/route |
 | ---------------------------- | ----------------: | ----------------: | --------------: | ---------------: |
-| None, IPv4 hits              |              3.21 |                   |           67.19 |            2.154 |
-| 1,000 prefixes in 10.0.0.0/8 |              3.27 |              9.05 |           71.64 |            2.167 |
-| None, IPv6 hits              |             10.87 |                   |           67.19 |            2.154 |
-| 1,000 /64s in fd12:3456::/32 |             10.94 |             11.59 |           74.70 |            2.187 |
-| fd00::/8                     |             11.01 |                   |           69.22 |            2.161 |
+| None, IPv4 hits              |              3.06 |                   |           63.88 |            2.154 |
+| 1,000 prefixes in 10.0.0.0/8 |              3.22 |              9.00 |           70.68 |            2.167 |
+| None, IPv6 hits              |             10.73 |                   |           63.88 |            2.154 |
+| 1,000 /64s in fd12:3456::/32 |             10.86 |             10.42 |           74.60 |            2.187 |
+| fd00::/8                     |             10.87 |                   |           71.18 |            2.161 |
 
 The IPv4 mix follows [issue #12](https://github.com/oschwald/netipz/issues/12).
 It adds 300 hosts, 300 links, 200 smaller subnets and 200 /24s.
@@ -135,7 +136,7 @@ a jump table for that family instead.
 
 ### Exporting ranges
 
-On the full table, `IPSet.Ranges` took 1.95 ms to return 141,576
+On the full table, `IPSet.Ranges` took 2.03 ms to return 141,576
 ranges. It made one allocation of 6,799,360 bytes for the result.
 The median covers 7 runs of 500 ms. netipz converts the compact keys
 directly into ranges. `Prefixes` and builder operations that read a set
@@ -486,10 +487,10 @@ cp go.mod go.sum "$work/"
 export GOFLAGS="-modfile=$work/go.mod"
 go mod edit -modfile="$work/go.mod" -replace "github.com/oschwald/netipz=$NETIPZ"
 for pass in 1 2 3; do
-    taskset -c 4 go run "$NETIPZ/bench/check_routes.go"
+    taskset -c 2 go run "$NETIPZ/bench/check_routes.go"
 done
 run_route_benchmark() {
-    taskset -c 6 go test -p 1 -cpu=1 -benchmem -run '^$' -bench "$1" \
+    taskset -c 3 go test -p 1 -cpu=1 -benchmem -run '^$' -bench "$1" \
         -count="$2" -benchtime="$3" ./netipz ./litefrozen
 }
 original='^BenchmarkContains$/./^data=tier1$'
@@ -498,8 +499,8 @@ run_route_benchmark "$original|$mixed" 5 250ms
 run_route_benchmark '^BenchmarkBuild$/./^data=tier1$' 3 3x
 run_route_benchmark '^BenchmarkSize$/./^data=tier1$/./^n=1M$' 3 1x
 go test -c -o "$work/routes.test" "$NETIPZ/bench/route_ranges_test.go"
-taskset -c 4 "$work/routes.test" -test.bench '^BenchmarkRouteMix$' \
+taskset -c 3 "$work/routes.test" -test.bench '^BenchmarkRouteMix$' \
     -test.benchmem -test.count=5 -test.benchtime=150ms
-taskset -c 4 "$work/routes.test" -test.bench '^BenchmarkRouteRanges$' \
+taskset -c 3 "$work/routes.test" -test.bench '^BenchmarkRouteRanges$' \
     -test.benchmem -test.count=7 -test.benchtime=500ms
 ```
